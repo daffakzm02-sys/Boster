@@ -1,1 +1,13 @@
-
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.GenshinBooster" parent="Theme.Material3.Dark.NoActionBar">
+        <item name="colorPrimary">#9D4EDD</item>
+        <item name="colorOnPrimary">#FFFFFF</item>
+        <item name="colorSecondary">#C77DFF</item>
+        <item name="colorSurface">#150A28</item>
+        <item name="colorOnSurface">#F3E8FF</item>
+        <item name="android:windowBackground">#07030F</item>
+        <item name="android:statusBarColor">#050208</item>
+        <item name="android:navigationBarColor">#2B0B52</item>
+    </style>
+</resources>
