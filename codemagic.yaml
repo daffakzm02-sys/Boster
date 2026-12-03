@@ -13,6 +13,7 @@ workflows:
         script: |
           if [ ! -f "$CM_BUILD_DIR/gradlew" ]; then
             mkdir -p /tmp/wrapgen && cd /tmp/wrapgen
+            touch settings.gradle
             gradle wrapper --gradle-version 8.7
             cp -r gradlew gradlew.bat gradle "$CM_BUILD_DIR"/
           fi
