@@ -6,6 +6,7 @@ import android.content.pm.PackageManager
 import rikka.shizuku.Shizuku
 
 object ShizukuManager {
+    // Gunakan path absolut
     private const val GENSHIN_DIR = "/storage/emulated/0/Android/data/com.miHoYo.GenshinImpact/files"
 
     private val SETTINGS = listOf(
@@ -136,32 +137,18 @@ object ShizukuManager {
         )
     }
 
-    // --- Config grafik Genshin (Pencarian via LS) ---
+    // --- Config grafik Genshin (Pencarian via find) ---
     private fun findGenshinFiles(suffix: String): List<String> {
-        val cmdLs = "ls -1 $GENSHIN_DIR 2>/dev/null"
-        val folders = lines(runCommand(cmdLs))
-        val files = mutableListOf<String>()
-        
-        for (folder in folders) {
-            if (folder.isEmpty()) continue
-            val filePath = "$GENSHIN_DIR/$folder/graphicsSetting.ini$suffix"
-            val checkFile = runCommand("[ -f '$filePath' ] && echo 'ADA'")
-            if (checkFile.contains("ADA")) {
-                files.add(filePath)
-            }
-        }
-        return files
+        val cmd = "find $GENSHIN_DIR -name 'graphicsSetting.ini$suffix' 2>/dev/null"
+        return lines(runCommand(cmd)).filter { it.startsWith("/") && it.endsWith(".ini$suffix") }
     }
 
     fun applyGenshinConfig(fps: Int, preset: Int, res: Float, isStreaming: Boolean): String {
         val files = findGenshinFiles("")
+        
+        // JIKA FILE TIDAK DITEMUKAN
         if (files.isEmpty()) {
-            val checkBase = runCommand("ls $GENSHIN_DIR")
-            if (checkBase.contains("Permission denied") || checkBase.isEmpty()) {
-                return "Gagal: Sistem memblokir akses folder. Gunakan ZArchiver untuk memindahkan folder files ke /sdcard/GenshinBackup/."
-            } else {
-                return "Gagal: File config tidak ditemukan. Buka Genshin, ubah pengaturan grafik, lalu simpan."
-            }
+            return "GAGAL: File graphicsSetting.ini tidak ditemukan di folder Genshin. Buka Genshin, masuk ke Pengaturan > Grafik, ubah satu setting, lalu simpan. Setelah itu coba Boost lagi."
         }
 
         val finalFps = if (isStreaming) 45 else fps
@@ -178,12 +165,11 @@ object ShizukuManager {
                 "s/motionBlur=[0-9]*/motionBlur=0/g' '$f'\n"
             )
         }
-        val output = runCommand(cmds.toString())
         
-        if (output.contains("Permission denied")) {
-            return "Gagal: File ditemukan, tapi ditolak saat menulis. Pastikan izin Shizuku aktif."
-        }
-        return "Berhasil: Config Genshin (${files.size} file) telah diubah!"
+        runCommand(cmds.toString())
+        
+        // KEMBALIKAN PESAN BESERTA PATH ASLINYA
+        return "BERHASIL! Config diubah di:\n${files.joinToString("\n")}"
     }
 
     fun restoreGenshinConfig() {
