@@ -60,6 +60,7 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         selectedWhitelist = Prefs.getWhitelist(this).toMutableSet()
+        
         if (Build.VERSION.SDK_INT >= 33 &&
             ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
             != PackageManager.PERMISSION_GRANTED
@@ -248,7 +249,6 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         updateStatus()
-        // Tombol utama "bernapas" pelan agar menonjol
         pulse = ObjectAnimator.ofFloat(btnBoost, View.ALPHA, 1f, 0.78f).apply {
             duration = 1100
             repeatCount = ValueAnimator.INFINITE
@@ -316,15 +316,26 @@ class MainActivity : AppCompatActivity() {
         }
         saveInputs()
         toast("Memproses booster...")
+        
         lifecycleScope.launch(Dispatchers.IO) {
             val msg = BoostEngine.boost(this@MainActivity)
+            
             withContext(Dispatchers.Main) {
                 startForegroundServiceSafe(PerformanceWatchdog::class.java)
-                toast(msg)
-                if (launchGame) {
-                    val i = packageManager.getLaunchIntentForPackage(BoostEngine.GENSHIN)
-                    if (i != null) startActivity(i) else toast("Genshin Impact belum terpasang.")
-                }
+                
+                // UBAH TOAST MENJADI ALERTDIALOG AGAR TIDAK TERPOTONG
+                AlertDialog.Builder(this@MainActivity)
+                    .setTitle("Hasil Booster")
+                    .setMessage(msg)
+                    .setPositiveButton("OK") { _, _ ->
+                        if (launchGame) {
+                            val i = packageManager.getLaunchIntentForPackage(BoostEngine.GENSHIN)
+                            if (i != null) startActivity(i) 
+                            else toast("Genshin Impact belum terpasang.")
+                        }
+                    }
+                    .setCancelable(false)
+                    .show()
             }
         }
     }
