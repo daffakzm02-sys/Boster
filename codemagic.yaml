@@ -1,0 +1,25 @@
+workflows:
+  android-debug:
+    name: Genshin Booster (APK debug)
+    max_build_duration: 30
+    instance_type: linux_x2
+    environment:
+      java: 17
+    scripts:
+      - name: Set lokasi Android SDK
+        script: |
+          echo "sdk.dir=$ANDROID_SDK_ROOT" > "$CM_BUILD_DIR/local.properties"
+      - name: Siapkan Gradle wrapper
+        script: |
+          if [ ! -f "$CM_BUILD_DIR/gradlew" ]; then
+            mkdir -p /tmp/wrapgen && cd /tmp/wrapgen
+            gradle wrapper --gradle-version 8.7
+            cp -r gradlew gradlew.bat gradle "$CM_BUILD_DIR"/
+          fi
+      - name: Build APK debug
+        script: |
+          cd "$CM_BUILD_DIR"
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon --stacktrace
+    artifacts:
+      - app/build/outputs/**/*.apk
