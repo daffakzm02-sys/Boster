@@ -180,4 +180,15 @@ object ShizukuManager {
             "cp '$it' '${it.removeSuffix(".bak")}' && rm '$it'"
         })
     }
+
+    // TAMBAHAN: Fungsi khusus untuk Watchdog agar tidak perlu nulis ulang sed
+    fun changeGenshinFps(newFps: Int) {
+        val files = findGenshinFiles("")
+        if (files.isEmpty()) return
+        val cmds = StringBuilder()
+        for (f in files) {
+            cmds.append("sed -i 's/fps=[0-9]*/fps=$newFps/g' '$f'\n")
+        }
+        runCommand(cmds.toString())
+    }
 }
