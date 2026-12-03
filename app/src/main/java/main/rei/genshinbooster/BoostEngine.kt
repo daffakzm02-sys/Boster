@@ -5,34 +5,40 @@ import android.content.Context
 object BoostEngine {
     const val GENSHIN = "com.miHoYo.GenshinImpact"
 
-    /** Blocking. Panggil dari thread background. */
     fun boost(ctx: Context): String {
-        val app = ctx.applicationContext
-        if (!ShizukuManager.checkPermission())
-            return "Shizuku belum siap (jalankan Shizuku dan beri izin)."
+        if (!ShizukuManager.checkPermission()) return "Izin Shizuku belum ada."
 
-        ShizukuManager.saveOriginals(app)
-        if (Prefs.clearCache(app)) ShizukuManager.clearAllCaches()
-        val killed = ShizukuManager.killAllApps(app, Prefs.isStreamingMode(app), Prefs.isMusicMode(app))
-        ShizukuManager.boostGame(GENSHIN)
-        val hz = Prefs.hz(app).takeIf { it > 0f } ?: 60f
+        val fps = Prefs.fps(ctx)
+        val hz = Prefs.hz(ctx)
+        val preset = Prefs.preset(ctx)
+        val res = Prefs.res(ctx)
+        val clearCache = Prefs.clearCache(ctx)
+        val useDns = Prefs.dns(ctx)
+        val isStreaming = Prefs.isStreamingMode(ctx)
+        val isMusic = Prefs.isMusicMode(ctx)
+
+        ShizukuManager.saveOriginals(ctx)
+        
+        if (clearCache) {
+            ShizukuManager.clearAllCaches()
+        }
+
+        val killedCount = ShizukuManager.killAllApps(ctx, isStreaming, isMusic)
+
         ShizukuManager.applySystemTweaks(hz)
-        if (Prefs.dns(app)) ShizukuManager.enableCloudflareDns()
-        val edited = ShizukuManager.applyGenshinConfig(
-            Prefs.fps(app), Prefs.preset(app), Prefs.res(app), Prefs.isStreamingMode(app)
-        )
+        if (useDns) ShizukuManager.enableCloudflareDns()
+        
+        ShizukuManager.boostGame(GENSHIN)
 
-        return if (edited)
-            "Boost aktif ($killed aplikasi dimatikan). Setelan grafik berlaku saat game dibuka."
-        else
-            "Boost aktif ($killed aplikasi dimatikan), tapi file grafik Genshin tidak ditemukan. Atur grafik manual di dalam game."
+        // Fungsi ini sekarang mengembalikan String
+        val configResult = ShizukuManager.applyGenshinConfig(fps, preset, res, isStreaming)
+
+        return "Booster Sistem Aktif ($killedCount app dimatikan).\n\n$configResult"
     }
 
-    /** Blocking. Mengembalikan semua setelan ke nilai asli. */
     fun restore(ctx: Context) {
-        val app = ctx.applicationContext
         if (!ShizukuManager.checkPermission()) return
         ShizukuManager.restoreGenshinConfig()
-        ShizukuManager.restoreOriginals(app)
+        ShizukuManager.restoreOriginals(ctx)
     }
 }
