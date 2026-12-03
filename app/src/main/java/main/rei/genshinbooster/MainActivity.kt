@@ -60,9 +60,6 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         selectedWhitelist = Prefs.getWhitelist(this).toMutableSet()
-        Shizuku.addRequestPermissionResultListener(permListener)
-        Shizuku.addBinderReceivedListenerSticky(binderListener)
-
         if (Build.VERSION.SDK_INT >= 33 &&
             ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
             != PackageManager.PERMISSION_GRANTED
@@ -177,6 +174,10 @@ class MainActivity : AppCompatActivity() {
 
         UiKit.entrance(layout)
         setContentView(scroll)
+
+        // Didaftarkan setelah UI siap: listener sticky bisa langsung terpanggil
+        Shizuku.addRequestPermissionResultListener(permListener)
+        Shizuku.addBinderReceivedListenerSticky(binderListener)
     }
 
     // ---------- UI helper ----------
@@ -225,6 +226,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun updateStatus() {
+        if (!::tvStatus.isInitialized) return
         when {
             !ShizukuManager.isRunning() -> {
                 tvStatus.text = "● Shizuku belum berjalan"
