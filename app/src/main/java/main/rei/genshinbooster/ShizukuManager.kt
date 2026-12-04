@@ -6,7 +6,6 @@ import android.content.pm.PackageManager
 import rikka.shizuku.Shizuku
 
 object ShizukuManager {
-    // Gunakan path absolut
     private const val GENSHIN_DIR = "/storage/emulated/0/Android/data/com.miHoYo.GenshinImpact/files"
 
     private val SETTINGS = listOf(
@@ -137,18 +136,42 @@ object ShizukuManager {
         )
     }
 
-    // --- Config grafik Genshin (Pencarian via find) ---
+    // --- Config grafik Genshin (Dengan Diagnosa) ---
     private fun findGenshinFiles(suffix: String): List<String> {
-        val cmd = "find $GENSHIN_DIR -name 'graphicsSetting.ini$suffix' 2>/dev/null"
-        return lines(runCommand(cmd)).filter { it.startsWith("/") && it.endsWith(".ini$suffix") }
+        // Coba pakai find dulu
+        val cmdFind = "find $GENSHIN_DIR -name 'graphicsSetting.ini$suffix' 2>/dev/null"
+        val findResults = lines(runCommand(cmdFind)).filter { it.endsWith(".ini$suffix") }
+        if (findResults.isNotEmpty()) return findResults
+
+        // Jika find gagal, coba pakai metode ls (baca folder UID)
+        val cmdLs = "ls -1 $GENSHIN_DIR 2>/dev/null"
+        val folders = lines(runCommand(cmdLs))
+        val files = mutableListOf<String>()
+        
+        for (folder in folders) {
+            if (folder.isEmpty()) continue
+            val filePath = "$GENSHIN_DIR/$folder/graphicsSetting.ini$suffix"
+            val checkFile = runCommand("[ -f '$filePath' ] && echo 'ADA'")
+            if (checkFile.contains("ADA")) {
+                files.add(filePath)
+            }
+        }
+        return files
     }
 
     fun applyGenshinConfig(fps: Int, preset: Int, res: Float, isStreaming: Boolean): String {
         val files = findGenshinFiles("")
         
-        // JIKA FILE TIDAK DITEMUKAN
+        // JIKA FILE TIDAK DITEMUKAN, LAKUKAN DIAGNOSA
         if (files.isEmpty()) {
-            return "GAGAL: File graphicsSetting.ini tidak ditemukan di folder Genshin. Buka Genshin, masuk ke Pengaturan > Grafik, ubah satu setting, lalu simpan. Setelah itu coba Boost lagi."
+            val checkBase = runCommand("ls $GENSHIN_DIR")
+            if (checkBase.contains("Permission denied")) {
+                return "GAGAL: Vivo memblokir Shizuku membaca folder Android/data. Gunakan ZArchiver untuk memindahkan folder 'files' ke /sdcard/GenshinBackup/."
+            } else if (checkBase.contains("No such file or directory") || checkBase.isEmpty()) {
+                return "GAGAL: Folder Genshin tidak ditemukan. Buka game Genshin Impact minimal sekali sampai masuk ke dalam game."
+            } else {
+                return "GAGAL: Folder game ditemukan, TAPI file 'graphicsSetting.ini' belum ada. Buka Genshin, masuk ke Pengaturan > Grafik, ubah satu setting (misal geser bayangan), lalu simpan. Setelah itu coba Boost lagi."
+            }
         }
 
         val finalFps = if (isStreaming) 45 else fps
@@ -166,9 +189,11 @@ object ShizukuManager {
             )
         }
         
-        runCommand(cmds.toString())
-        
-        // KEMBALIKAN PESAN BESERTA PATH ASLINYA
+        val output = runCommand(cmds.toString())
+        if (output.contains("Permission denied")) {
+            return "GAGAL: File ditemukan, tapi ditolak saat menulis. Pastikan izin Shizuku aktif."
+        }
+
         return "BERHASIL! Config diubah di:\n${files.joinToString("\n")}"
     }
 
