@@ -50,7 +50,7 @@ class OverlayMonitor : Service() {
             showOverlay()
             handler.post(updateRunnable)
         }
-        return START_STICKY
+        return START_NOT_STICKY
     }
 
     private fun showOverlay() {
@@ -76,7 +76,7 @@ class OverlayMonitor : Service() {
 
     override fun onDestroy() {
         handler.removeCallbacks(updateRunnable)
-        overlayView?.let { try { wm.removeView(it) } catch (_: Exception) {} }
+        overlayView?.let { try { wm.removeView(it) } catch (e: Exception) {} }
         overlayView = null
         super.onDestroy()
     }

@@ -38,7 +38,7 @@ object HardwareMonitor {
                 val kb = l?.split(Regex("\\s+"))?.getOrNull(1)?.toLongOrNull()
                 if (kb != null) return kb / 1024
             }
-        } catch (_: Exception) { }
+        } catch (e: Exception) { }
         val am = ctx.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
         val mi = ActivityManager.MemoryInfo()
         am.getMemoryInfo(mi)

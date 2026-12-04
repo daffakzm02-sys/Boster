@@ -5,39 +5,59 @@ import android.content.SharedPreferences
 
 object Prefs {
     private const val PREFS_NAME = "booster_prefs"
-    private fun p(ctx: Context): SharedPreferences =
+    private const val KEY_STREAMING = "is_streaming_mode"
+    private const val KEY_MUSIC = "is_music_mode"
+    private const val KEY_WHITELIST = "app_whitelist"
+    private const val KEY_FPS = "set_fps"
+    private const val KEY_HZ = "set_hz"
+    private const val KEY_RES = "set_res"
+    private const val KEY_PRESET = "set_preset"
+    private const val KEY_CLEAR_CACHE = "set_clear_cache"
+    private const val KEY_DNS = "set_dns"
+    private const val KEY_AUTO = "set_auto"
+    private const val KEY_RENDERER = "set_renderer"
+
+    private fun sp(ctx: Context): SharedPreferences =
         ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
-    fun isStreamingMode(ctx: Context) = p(ctx).getBoolean("is_streaming_mode", false)
-    fun setStreamingMode(ctx: Context, v: Boolean) = p(ctx).edit().putBoolean("is_streaming_mode", v).apply()
+    fun getString(ctx: Context, key: String): String? = sp(ctx).getString(key, null)
+    fun putString(ctx: Context, key: String, value: String) = sp(ctx).edit().putString(key, value).apply()
 
-    fun isMusicMode(ctx: Context) = p(ctx).getBoolean("is_music_mode", false)
-    fun setMusicMode(ctx: Context, v: Boolean) = p(ctx).edit().putBoolean("is_music_mode", v).apply()
+    fun isStreamingMode(ctx: Context): Boolean = sp(ctx).getBoolean(KEY_STREAMING, false)
+    fun setStreamingMode(ctx: Context, v: Boolean) = sp(ctx).edit().putBoolean(KEY_STREAMING, v).apply()
+
+    fun isMusicMode(ctx: Context): Boolean = sp(ctx).getBoolean(KEY_MUSIC, false)
+    fun setMusicMode(ctx: Context, v: Boolean) = sp(ctx).edit().putBoolean(KEY_MUSIC, v).apply()
 
     // getStringSet mengembalikan set milik sistem, jadi selalu disalin
     fun getWhitelist(ctx: Context): Set<String> =
-        p(ctx).getStringSet("app_whitelist", emptySet())?.toSet() ?: emptySet()
-    fun saveWhitelist(ctx: Context, w: Set<String>) =
-        p(ctx).edit().putStringSet("app_whitelist", HashSet(w)).apply()
+        sp(ctx).getStringSet(KEY_WHITELIST, emptySet())?.toSet() ?: emptySet()
+    fun saveWhitelist(ctx: Context, whitelist: Set<String>) =
+        sp(ctx).edit().putStringSet(KEY_WHITELIST, HashSet(whitelist)).apply()
 
-    // Pengaturan grafik & opsi
-    fun fps(ctx: Context) = p(ctx).getInt("fps", 60)
-    fun hz(ctx: Context) = p(ctx).getFloat("hz", 0f)          // 0 = belum diatur
-    fun res(ctx: Context) = p(ctx).getFloat("res", 0.7f)
-    fun preset(ctx: Context) = p(ctx).getInt("preset", 2)
-    fun clearCache(ctx: Context) = p(ctx).getBoolean("clear_cache", true)
-    fun dns(ctx: Context) = p(ctx).getBoolean("dns", true)
-    fun isAutoBoost(ctx: Context) = p(ctx).getBoolean("auto_boost", false)
+    fun fps(ctx: Context): Int = sp(ctx).getInt(KEY_FPS, 60)
+    fun hz(ctx: Context): Float = sp(ctx).getFloat(KEY_HZ, 0f)   // 0 = ikuti refresh rate layar
+    fun res(ctx: Context): Float = sp(ctx).getFloat(KEY_RES, 0.7f)
+    fun preset(ctx: Context): Int = sp(ctx).getInt(KEY_PRESET, 2)
+    fun clearCache(ctx: Context): Boolean = sp(ctx).getBoolean(KEY_CLEAR_CACHE, true)
+    fun dns(ctx: Context): Boolean = sp(ctx).getBoolean(KEY_DNS, true)
+    fun isAutoBoost(ctx: Context): Boolean = sp(ctx).getBoolean(KEY_AUTO, false)
+    /** "opengl" (bawaan) atau "skiavk" (Vulkan, eksperimental) */
+    fun renderer(ctx: Context): String = sp(ctx).getString(KEY_RENDERER, "opengl") ?: "opengl"
+
+    /** Versi ringkas: fps, resolusi, dan preset dibiarkan seperti tersimpan. */
+    fun saveSettings(
+        ctx: Context, hz: Float, clearCache: Boolean, dns: Boolean, auto: Boolean, renderer: String
+    ) = saveSettings(ctx, fps(ctx), hz, res(ctx), preset(ctx), clearCache, dns, auto, renderer)
 
     fun saveSettings(
         ctx: Context, fps: Int, hz: Float, res: Float, preset: Int,
-        clearCache: Boolean, dns: Boolean, autoBoost: Boolean
-    ) = p(ctx).edit()
-        .putInt("fps", fps).putFloat("hz", hz).putFloat("res", res).putInt("preset", preset)
-        .putBoolean("clear_cache", clearCache).putBoolean("dns", dns)
-        .putBoolean("auto_boost", autoBoost).apply()
-
-    // Penyimpanan nilai asli sistem (untuk Reset)
-    fun getString(ctx: Context, key: String): String? = p(ctx).getString(key, null)
-    fun putString(ctx: Context, key: String, v: String) = p(ctx).edit().putString(key, v).apply()
+        clearCache: Boolean, dns: Boolean, auto: Boolean, renderer: String
+    ) {
+        sp(ctx).edit()
+            .putInt(KEY_FPS, fps).putFloat(KEY_HZ, hz).putFloat(KEY_RES, res).putInt(KEY_PRESET, preset)
+            .putBoolean(KEY_CLEAR_CACHE, clearCache).putBoolean(KEY_DNS, dns)
+            .putBoolean(KEY_AUTO, auto).putString(KEY_RENDERER, renderer)
+            .apply()
+    }
 }

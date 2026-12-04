@@ -2,14 +2,15 @@ package com.rei.genshinbooster
 
 import android.app.Application
 import android.content.Intent
-import android.os.Build
 import android.util.Log
+import java.io.File
 
 /** Jika aplikasi crash, tampilkan teks errornya di layar agar bisa disalin dan dikirim. */
 class BoosterApp : Application() {
     override fun onCreate() {
         super.onCreate()
-        if (Build.VERSION.SDK_INT >= 28 && getProcessName().endsWith(":crash")) return
+        // Proses :crash tidak boleh memasang handler (mencegah loop jika CrashActivity ikut crash)
+        if (isCrashProcess()) return
 
         val previous = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { thread, error ->
@@ -21,8 +22,12 @@ class BoosterApp : Application() {
                         .putExtra("trace", trace)
                 )
                 Thread.sleep(500)
-            } catch (_: Throwable) { }
+            } catch (e: Throwable) { }
             previous?.uncaughtException(thread, error)
         }
     }
+
+    private fun isCrashProcess(): Boolean = try {
+        File("/proc/self/cmdline").readText().trim('\u0000', ' ').endsWith(":crash")
+    } catch (e: Exception) { false }
 }
