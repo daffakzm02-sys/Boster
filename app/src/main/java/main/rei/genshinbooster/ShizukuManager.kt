@@ -185,16 +185,24 @@ object ShizukuManager {
     }
 
     // --- Renderer / Vulkan (eksperimental) ---
+    /**
+     * Samakan nama GPU Adreno ke format "Adreno (TM) 610".
+     * Kode revisi seperti "v2" (mis. "Adreno610v2") dibuang karena daftar GPU game tidak memakainya.
+     */
+    private fun normalizeGpuName(raw: String): String {
+        val m = Regex("""Adreno\s*(?:\(TM\)\s*)?(\d+)""", RegexOption.IGNORE_CASE).find(raw)
+        return if (m != null) "Adreno (TM) ${m.groupValues[1]}" else raw.trim()
+    }
+
     fun getDeviceGpuName(): String {
         val qcomGpu = runCommand("cat /sys/class/kgsl/kgsl-3d0/gpu_model 2>/dev/null").trim()
         if (qcomGpu.isNotEmpty() && !qcomGpu.startsWith("Error") && !qcomGpu.contains("No such file") && !qcomGpu.contains("Permission denied")) {
-            return if (qcomGpu.startsWith("Adreno") && !qcomGpu.contains("(TM)"))
-                qcomGpu.replace("Adreno", "Adreno (TM) ") else qcomGpu
+            return normalizeGpuName(qcomGpu)
         }
         val sfOut = runCommand("dumpsys SurfaceFlinger | grep -i 'GLES:' | head -n 1")
         if (sfOut.isNotEmpty() && !sfOut.startsWith("Error")) {
             val parts = sfOut.split(",")
-            if (parts.size >= 2) return parts[1].trim()
+            if (parts.size >= 2) return normalizeGpuName(parts[1])
         }
         return "Unknown GPU"
     }
