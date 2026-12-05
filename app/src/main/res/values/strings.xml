@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Genshin Booster</string>
-    <string name="accessibility_desc">Mendeteksi saat Genshin Impact dibuka untuk menjalankan Auto-Boost. Tidak membaca isi layar.</string>
+    <!-- Ganti nama aplikasi cukup di baris ini -->
+    <string name="app_name">Game Booster</string>
+    <string name="accessibility_desc">Mendeteksi saat game di daftar kamu dibuka untuk menjalankan Auto-Boost. Tidak membaca isi layar.</string>
 </resources>
