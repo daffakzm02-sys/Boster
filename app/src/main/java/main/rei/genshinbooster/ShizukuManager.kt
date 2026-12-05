@@ -80,9 +80,9 @@ object ShizukuManager {
     // --- Pembersihan ---
     fun clearAllCaches() { runCommand("pm trim-caches 999G", 90_000L) }
 
-    fun killAllApps(ctx: Context, isStreaming: Boolean, isMusic: Boolean): Int {
+    fun killAllApps(ctx: Context, isStreaming: Boolean, isMusic: Boolean, gamePkg: String): Int {
         val protectedApps = mutableSetOf(
-            ctx.packageName, "moe.shizuku.privileged.api", BoostEngine.GENSHIN,
+            ctx.packageName, "moe.shizuku.privileged.api", gamePkg,
             "com.google.android.gms", "com.android.systemui", "com.android.settings",
             "com.android.phone", "com.android.bluetooth"
         )

@@ -60,4 +60,20 @@ object Prefs {
             .putBoolean(KEY_AUTO, auto).putString(KEY_RENDERER, renderer)
             .apply()
     }
+
+    // --- Daftar game ---
+    fun getGames(ctx: Context): List<String> =
+        (getString(ctx, "games") ?: "").split(",").map { it.trim() }.filter { it.isNotEmpty() }
+
+    fun saveGames(ctx: Context, games: List<String>) =
+        putString(ctx, "games", games.distinct().joinToString(","))
+
+    /** Game terpilih; jika belum ada atau sudah dihapus, pakai game pertama di daftar ("" jika kosong). */
+    fun selectedGame(ctx: Context): String {
+        val games = getGames(ctx)
+        val sel = getString(ctx, "selected_game")
+        return if (sel != null && sel in games) sel else games.firstOrNull() ?: ""
+    }
+
+    fun setSelectedGame(ctx: Context, pkg: String) = putString(ctx, "selected_game", pkg)
 }

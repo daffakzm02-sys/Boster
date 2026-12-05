@@ -19,13 +19,13 @@ import kotlinx.coroutines.launch
 class AutoBoostService : AccessibilityService() {
     private val handler = Handler(Looper.getMainLooper())
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private var isGenshinRunning = false
+    private var activeGame: String? = null
     private var lastPackage = ""
     private var lastCacheClear = 0L
 
     // Reset ditunda 3 detik supaya keyboard/dialog sebentar tidak dianggap keluar dari game
     private val resetRunnable = Runnable {
-        isGenshinRunning = false
+        activeGame = null
         stopService(Intent(this, PerformanceWatchdog::class.java))
         scope.launch {
             BoostEngine.restore(applicationContext)
@@ -35,7 +35,7 @@ class AutoBoostService : AccessibilityService() {
 
     override fun onServiceConnected() {
         super.onServiceConnected()
-        isGenshinRunning = false
+        activeGame = null
         lastPackage = ""
     }
 
@@ -47,20 +47,20 @@ class AutoBoostService : AccessibilityService() {
         lastPackage = pkg
         if (!Prefs.isAutoBoost(this)) return
 
-        if (pkg == BoostEngine.GENSHIN) {
+        if (pkg in Prefs.getGames(this)) {
             handler.removeCallbacks(resetRunnable)
-            if (!isGenshinRunning) {
-                isGenshinRunning = true
+            if (activeGame != pkg) {
+                activeGame = pkg
                 try {
                     ContextCompat.startForegroundService(this, Intent(this, PerformanceWatchdog::class.java))
                 } catch (e: Exception) { }
                 // Perintah Shizuku bersifat blocking, jadi jangan dijalankan di main thread
                 scope.launch {
-                    val msg = BoostEngine.boost(applicationContext)
+                    val msg = BoostEngine.boost(applicationContext, pkg)
                     Notif.alert(applicationContext, "Auto-Boost Aktif", msg)
                 }
             }
-        } else if (isGenshinRunning) {
+        } else if (activeGame != null) {
             handler.postDelayed(resetRunnable, 3000)
         } else if (Prefs.clearCache(this) && isGame(pkg)) {
             handler.postDelayed({

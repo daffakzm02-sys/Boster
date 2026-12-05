@@ -17,7 +17,7 @@ class PerformanceWatchdog : Service() {
     companion object { private const val WARN = 42f; private const val CRIT = 45f; private const val MIN_RAM = 500 }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        val n = Notif.status(this, "Genshin Booster", "Memantau suhu dan RAM...")
+        val n = Notif.status(this, getString(R.string.app_name), "Memantau suhu dan RAM...")
         ServiceCompat.startForeground(this, Notif.ID_WATCHDOG, n, if (Build.VERSION.SDK_INT >= 34) ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE else 0)
         if (job?.isActive != true) job = scope.launch { loop() }
         return START_NOT_STICKY
@@ -58,12 +58,12 @@ class PerformanceWatchdog : Service() {
                             ShizukuManager.runCommand("settings put system peak_refresh_rate $hz\nsettings put system min_refresh_rate $hz")
                             refreshLocked = false
                         }
-                        Notif.update(this, Notif.ID_WATCHDOG, "Genshin Booster", "Suhu normal. Sistem kembali optimal.")
+                        Notif.update(this, Notif.ID_WATCHDOG, getString(R.string.app_name), "Suhu normal. Sistem kembali optimal.")
                     }
                 }
                 tier = newTier
             }
-            Notif.update(this, Notif.ID_WATCHDOG, "Genshin Booster", "Suhu ${temp.toInt()}°C | RAM ${ram}MB | Tier $tier")
+            Notif.update(this, Notif.ID_WATCHDOG, getString(R.string.app_name), "Suhu ${temp.toInt()}°C | RAM ${ram}MB | Tier $tier")
             } catch (e: CancellationException) { throw e } catch (e: Exception) { }
             delay(8000)
         }

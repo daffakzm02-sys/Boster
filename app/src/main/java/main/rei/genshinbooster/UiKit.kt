@@ -5,8 +5,11 @@ import android.content.Context
 import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.Typeface
+import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
+import android.text.TextUtils
+import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
@@ -16,6 +19,7 @@ import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.CheckBox
 import android.widget.EditText
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 
@@ -141,6 +145,50 @@ object UiKit {
         }
         a.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
         return a
+    }
+
+    // ---------- Pemilih game ----------
+
+    /** Kartu kecil berisi ikon + nama game. isAdd = true untuk tombol "+ Tambah". */
+    fun gameChip(ctx: Context, icon: Drawable?, label: String, selected: Boolean, isAdd: Boolean = false): LinearLayout {
+        val c = LinearLayout(ctx)
+        c.orientation = LinearLayout.VERTICAL
+        c.gravity = Gravity.CENTER_HORIZONTAL
+        c.setPadding(dp(ctx, 8), dp(ctx, 10), dp(ctx, 8), dp(ctx, 8))
+        c.background = GradientDrawable().apply {
+            cornerRadius = dp(ctx, 16).toFloat()
+            setColor(if (selected) Color.parseColor("#3A1B6B") else CARD)
+            setStroke(dp(ctx, if (selected) 2 else 1), if (selected) PURPLE_LIGHT else CARD_STROKE)
+        }
+        c.layoutParams = LinearLayout.LayoutParams(dp(ctx, 78), ViewGroup.LayoutParams.WRAP_CONTENT)
+            .apply { rightMargin = dp(ctx, 10) }
+
+        val box = LinearLayout.LayoutParams(dp(ctx, 44), dp(ctx, 44))
+        if (isAdd) {
+            val plus = TextView(ctx)
+            plus.text = "+"
+            plus.textSize = 28f
+            plus.gravity = Gravity.CENTER
+            plus.setTextColor(PURPLE_LIGHT)
+            plus.layoutParams = box
+            c.addView(plus)
+        } else {
+            val img = ImageView(ctx)
+            img.setImageDrawable(icon ?: ctx.getDrawable(android.R.drawable.sym_def_app_icon))
+            img.layoutParams = box
+            c.addView(img)
+        }
+        val tv = TextView(ctx)
+        tv.text = label
+        tv.textSize = 11f
+        tv.maxLines = 1
+        tv.ellipsize = TextUtils.TruncateAt.END
+        tv.gravity = Gravity.CENTER
+        tv.setTextColor(if (selected) Color.WHITE else TEXT_MUTED)
+        tv.setPadding(0, dp(ctx, 6), 0, 0)
+        c.addView(tv)
+        pressAnim(c)
+        return c
     }
 
     // ---------- Animasi masuk ----------

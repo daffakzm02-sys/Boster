@@ -11,11 +11,12 @@ object BoostEngine {
     private val lock = Any()
 
     /** Blocking. Panggil dari thread background. Tidak pernah melempar error. */
-    fun boost(ctx: Context): String = synchronized(lock) {
+    fun boost(ctx: Context, gamePkg: String): String = synchronized(lock) {
         try {
             if (!ShizukuManager.checkPermission()) return@synchronized "Izin Shizuku belum ada."
 
-            val renderer = Prefs.renderer(ctx)
+            val isGenshin = gamePkg == GENSHIN
+            val renderer = if (isGenshin) Prefs.renderer(ctx) else "opengl"
             val clearCache = Prefs.clearCache(ctx)
             val useDns = Prefs.dns(ctx)
             val isStreaming = Prefs.isStreamingMode(ctx)
@@ -24,15 +25,26 @@ object BoostEngine {
             ShizukuManager.saveOriginals(ctx)
             if (clearCache) ShizukuManager.clearAllCaches()
 
-            val killedCount = ShizukuManager.killAllApps(ctx, isStreaming, isMusic)
+            val killedCount = ShizukuManager.killAllApps(ctx, isStreaming, isMusic, gamePkg)
             ShizukuManager.applySystemTweaks(screenHz(ctx))
-            val rendererResult = ShizukuManager.applyRendererConfig(ctx, renderer)
             if (useDns) ShizukuManager.enableCloudflareDns()
-            ShizukuManager.boostGame(GENSHIN)
+            ShizukuManager.boostGame(gamePkg)
 
-            val apiName = if (renderer == "skiavk") "Vulkan (Eksperimental)" else "OpenGL (Stabil)"
-            "Sistem dioptimasi ($killedCount app dimatikan).\nRenderer: $apiName" +
-                (if (rendererResult.isNotEmpty()) "\n$rendererResult" else "")
+            // Renderer Vulkan hanya untuk Genshin; untuk game lain, kembalikan jika sebelumnya diubah
+            val rendererResult = if (isGenshin) {
+                ShizukuManager.applyRendererConfig(ctx, renderer)
+            } else {
+                ShizukuManager.restoreRendererConfig(ctx)
+                ""
+            }
+
+            var msg = "Sistem dioptimasi ($killedCount app dimatikan)."
+            if (isGenshin) {
+                val apiName = if (renderer == "skiavk") "Vulkan (Eksperimental)" else "OpenGL (Stabil)"
+                msg += "\nRenderer: $apiName"
+            }
+            if (rendererResult.isNotEmpty()) msg += "\n$rendererResult"
+            msg
         } catch (e: Throwable) {
             "Booster gagal: ${e.message}"
         }
