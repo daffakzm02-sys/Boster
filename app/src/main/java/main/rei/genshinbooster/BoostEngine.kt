@@ -21,11 +21,23 @@ object BoostEngine {
             val useDns = Prefs.dns(ctx)
             val isStreaming = Prefs.isStreamingMode(ctx)
             val isMusic = Prefs.isMusicMode(ctx)
+            
+            // FITUR BARU
+            val freezeBloat = Prefs.freezeBloat(ctx)
+            val netTweak = Prefs.netTweak(ctx)
+            val thermalBypass = Prefs.thermalBypass(ctx)
 
             ShizukuManager.saveOriginals(ctx)
             if (clearCache) ShizukuManager.clearAllCaches()
 
-            val killedCount = ShizukuManager.killAllApps(ctx, isStreaming, isMusic, gamePkg)
+            // Gunakan optimizeRamForGame (Zombie Killer)
+            val killedCount = ShizukuManager.optimizeRamForGame(ctx, isStreaming, isMusic, gamePkg)
+            
+            // FITUR EKSTRA
+            if (freezeBloat) ShizukuManager.freezeBloatware()
+            if (netTweak) ShizukuManager.applyNetworkTweaks()
+            if (thermalBypass) ShizukuManager.applyThermalBypass()
+
             ShizukuManager.applySystemTweaks(screenHz(ctx))
             if (useDns) ShizukuManager.enableCloudflareDns()
             ShizukuManager.boostGame(gamePkg)
@@ -38,7 +50,7 @@ object BoostEngine {
                 ""
             }
 
-            var msg = "Sistem dioptimasi ($killedCount app dimatikan)."
+            var msg = "Sistem dioptimasi ($killedCount app dibekukan)."
             if (isGenshin) {
                 val apiName = if (renderer == "skiavk") "Vulkan (Eksperimental)" else "OpenGL (Stabil)"
                 msg += "\nRenderer: $apiName"
@@ -58,6 +70,7 @@ object BoostEngine {
                 ShizukuManager.restoreOriginals(ctx)
                 ShizukuManager.restoreRendererConfig(ctx)
                 ShizukuManager.restoreGenshinConfig()   // membersihkan sisa edit lama (.bak), jika ada
+                ShizukuManager.restoreBackgroundPermissions() // Mengembalikan izin AppOps
             } catch (e: Throwable) { }
         }
     }

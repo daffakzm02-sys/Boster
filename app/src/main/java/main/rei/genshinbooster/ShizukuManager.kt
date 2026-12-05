@@ -30,7 +30,6 @@ object ShizukuManager {
 
     fun requestPermission(requestCode: Int) { Shizuku.requestPermission(requestCode) }
 
-    /** Blocking. Panggil dari thread background. Dihentikan jika melewati [timeoutMs]. */
     fun runCommand(command: String, timeoutMs: Long = 30_000L): String {
         if (!checkPermission()) return "Error: izin Shizuku belum diberikan."
         return try {
@@ -73,14 +72,20 @@ object ShizukuManager {
             if (v.isEmpty()) continue
             if (v == "null") cmds.append("settings delete $ns $key\n") else cmds.append("settings put $ns $key '$v'\n")
         }
+        cmds.append("setprop debug.hwui.renderer opengl\n")
         runCommand(cmds.toString())
+        
+        // Kembalikan Bloatware dan Thermal
+        unfreezeBloatware()
+        restoreThermal()
+        
         Prefs.putString(ctx, "orig_saved", "0")
     }
 
-    // --- Pembersihan ---
+    // --- Pembersihan & Optimasi RAM (Zombie Killer) ---
     fun clearAllCaches() { runCommand("pm trim-caches 999G", 90_000L) }
 
-    fun killAllApps(ctx: Context, isStreaming: Boolean, isMusic: Boolean, gamePkg: String): Int {
+    fun optimizeRamForGame(ctx: Context, isStreaming: Boolean, isMusic: Boolean, gamePkg: String): Int {
         val protectedApps = mutableSetOf(
             ctx.packageName, "moe.shizuku.privileged.api", gamePkg,
             "com.google.android.gms", "com.android.systemui", "com.android.settings",
@@ -97,12 +102,86 @@ object ShizukuManager {
         )?.activityInfo?.packageName
         if (home != null) protectedApps.add(home)
 
-        val targets = lines(runCommand("pm list packages -3"))
-            .filter { it.startsWith("package:") }
-            .map { it.removePrefix("package:") }
-            .filter { it !in protectedApps }
-        if (targets.isNotEmpty()) runCommand(targets.joinToString("\n") { "am force-stop $it" }, 90_000L)
-        return targets.size
+        val runningPackages = lines(runCommand("pm list packages -3")).map { it.removePrefix("package:") }
+        val cmds = StringBuilder()
+        var killedCount = 0
+
+        for (pkg in runningPackages) {
+            if (pkg !in protectedApps) {
+                // 1. Matikan sekarang
+                cmds.append("am force-stop $pkg\n")
+                // 2. Cabut izin background (AppOps) agar tidak bangkit
+                cmds.append("cmd appops set $pkg RUN_IN_BACKGROUND ignore\n")
+                cmds.append("cmd appops set $pkg RUN_ANY_IN_BACKGROUND ignore\n")
+                // 3. Kunci ke mode RESTRICTED (Standby Bucket)
+                cmds.append("am set-standby-bucket $pkg restricted\n")
+                killedCount++
+            } else if (pkg != gamePkg && pkg != ctx.packageName) {
+                // Peras RAM aplikasi yang dilindungi
+                cmds.append("cmd activity trim-memory $pkg RUNNING_CRITICAL\n")
+            }
+        }
+
+        if (cmds.isNotEmpty()) runCommand(cmds.toString(), 90_000L)
+        return killedCount
+    }
+
+    fun restoreBackgroundPermissions() {
+        val allPackages = lines(runCommand("pm list packages -3")).map { it.removePrefix("package:") }
+        val cmds = StringBuilder()
+        for (pkg in allPackages) {
+            cmds.append("cmd appops set $pkg RUN_IN_BACKGROUND allow\n")
+            cmds.append("cmd appops set $pkg RUN_ANY_IN_BACKGROUND allow\n")
+            cmds.append("am set-standby-bucket $pkg active\n")
+        }
+        runCommand(cmds.toString())
+    }
+
+    // --- Fitur Ekstra ---
+    fun freezeBloatware() {
+        val bloatList = listOf(
+            "com.vivo.gamewatch", "com.vivo.appfilter", "com.vivo.browser", 
+            "com.vivo.abe", "com.vivo.assistant", "com.vivo.smartmirror"
+        )
+        val cmds = StringBuilder()
+        for (pkg in bloatList) { cmds.append("pm disable-user --user 0 $pkg\n") }
+        runCommand(cmds.toString())
+    }
+
+    fun unfreezeBloatware() {
+        val bloatList = listOf(
+            "com.vivo.gamewatch", "com.vivo.appfilter", "com.vivo.browser", 
+            "com.vivo.abe", "com.vivo.assistant", "com.vivo.smartmirror"
+        )
+        val cmds = StringBuilder()
+        for (pkg in bloatList) { cmds.append("pm enable $pkg\n") }
+        runCommand(cmds.toString())
+    }
+
+    fun applyNetworkTweaks() {
+        runCommand(
+            "settings put global tcp_default_init_rwnd 60\n" +
+            "settings put global tcp_rmem_max 2097152\n" +
+            "settings put global tcp_wmem_max 2097152"
+        )
+    }
+
+    fun applyThermalBypass() {
+        runCommand(
+            "pm disable-user --user 0 com.vivo.thermal\n" +
+            "pm disable-user --user 0 com.qualcomm.qti.thermal\n" +
+            "stop thermal-engine\n" +
+            "cmd thermalservice override-status 1"
+        )
+    }
+
+    fun restoreThermal() {
+        runCommand(
+            "pm enable com.vivo.thermal\n" +
+            "pm enable com.qualcomm.qti.thermal\n" +
+            "start thermal-engine\n" +
+            "cmd thermalservice reset"
+        )
     }
 
     // --- Optimasi game & sistem ---
@@ -140,13 +219,9 @@ object ShizukuManager {
         if (files.isEmpty()) {
             val base = runCommand("ls $BASE_DIR").trim()
             return when {
-                base.contains("Permission denied") ->
-                    "Gagal: akses ke folder data Genshin ditolak."
-                base.isEmpty() || base.contains("No such file") ->
-                    "Gagal: folder data Genshin tidak ditemukan. Pastikan Genshin terpasang dan pernah dibuka."
-                else ->
-                    "Gagal: graphicsSetting.ini tidak ada. Isi folder: " +
-                        lines(base).take(8).joinToString(", ")
+                base.contains("Permission denied") -> "Gagal: akses ke folder data Genshin ditolak."
+                base.isEmpty() || base.contains("No such file") -> "Gagal: folder data Genshin tidak ditemukan."
+                else -> "Gagal: graphicsSetting.ini tidak ada. Isi folder: " + lines(base).take(8).joinToString(", ")
             }
         }
 
@@ -165,17 +240,14 @@ object ShizukuManager {
             )
         }
         val output = runCommand(cmds.toString())
-        if (output.contains("Permission denied"))
-            return "Gagal: File ditemukan, tapi ditolak saat menulis. Pastikan izin Shizuku aktif."
+        if (output.contains("Permission denied")) return "Gagal: File ditemukan, tapi ditolak saat menulis."
         return "Berhasil: Config Genshin (${files.size} file) telah diubah!"
     }
 
     fun restoreGenshinConfig() {
         val backups = findGenshinFiles(".bak")
         if (backups.isEmpty()) return
-        runCommand(backups.joinToString("\n") {
-            "cp '$it' '${it.removeSuffix(".bak")}' && rm '$it'"
-        })
+        runCommand(backups.joinToString("\n") { "cp '$it' '${it.removeSuffix(".bak")}' && rm '$it'" })
     }
 
     fun changeGenshinFps(newFps: Int) {
@@ -185,10 +257,6 @@ object ShizukuManager {
     }
 
     // --- Renderer / Vulkan (eksperimental) ---
-    /**
-     * Samakan nama GPU Adreno ke format "Adreno (TM) 610".
-     * Kode revisi seperti "v2" (mis. "Adreno610v2") dibuang karena daftar GPU game tidak memakainya.
-     */
     private fun normalizeGpuName(raw: String): String {
         val m = Regex("""Adreno\s*(?:\(TM\)\s*)?(\d+)""", RegexOption.IGNORE_CASE).find(raw)
         return if (m != null) "Adreno (TM) ${m.groupValues[1]}" else raw.trim()
@@ -207,39 +275,30 @@ object ShizukuManager {
         return "Unknown GPU"
     }
 
-    /**
-     * renderer = "skiavk": tambahkan GPU perangkat ke daftar GPU Vulkan milik game (file dibackup dulu).
-     * Selain itu: kembalikan ke bawaan. Mengembalikan pesan hasil ("" jika tidak ada yang perlu dilaporkan).
-     */
     fun applyRendererConfig(ctx: Context, renderer: String): String {
         if (renderer != "skiavk") {
             restoreRendererConfig(ctx)
             return ""
         }
-        val files = lines(runCommand("find $BASE_DIR -maxdepth 4 -name 'vulkan_gpu_list_config*.txt' 2>/dev/null"))
-            .filter { it.endsWith(".txt") }
-        if (files.isEmpty())
-            return "Vulkan: file daftar GPU (vulkan_gpu_list_config) tidak ditemukan di folder Genshin."
+        val files = lines(runCommand("find $BASE_DIR -maxdepth 4 -name 'vulkan_gpu_list_config*.txt' 2>/dev/null")).filter { it.endsWith(".txt") }
+        if (files.isEmpty()) return "Vulkan: file daftar GPU (vulkan_gpu_list_config) tidak ditemukan di folder Genshin."
 
         val gpu = getDeviceGpuName().replace("'", "")
         val cmds = StringBuilder()
         for (f in files) {
             cmds.append("[ -f '$f.bak' ] || cp '$f' '$f.bak'\n")
-            if (gpu != "Unknown GPU")
-                cmds.append("grep -q '$gpu' '$f' || printf '\\n%s\\n' '$gpu' >> '$f'\n")
+            if (gpu != "Unknown GPU") cmds.append("grep -q '$gpu' '$f' || printf '\\n%s\\n' '$gpu' >> '$f'\n")
             cmds.append("grep -q 'Adreno (TM) 610' '$f' || printf '\\n%s\\n' 'Adreno (TM) 610' >> '$f'\n")
         }
         runCommand(cmds.toString())
         runCommand("setprop debug.hwui.renderer skiavk")
         Prefs.putString(ctx, "vk_applied", "1")
-        return "Vulkan: ${files.size} file daftar GPU diperbarui (GPU: $gpu). Buka ulang game dan cek opsi Vulkan di pengaturan grafik."
+        return "Vulkan: ${files.size} file daftar GPU diperbarui (GPU: $gpu)."
     }
 
-    /** Mengembalikan file daftar GPU dari backup dan menghapus override renderer. */
     fun restoreRendererConfig(ctx: Context) {
         if (Prefs.getString(ctx, "vk_applied") != "1") return
-        val backups = lines(runCommand("find $BASE_DIR -maxdepth 4 -name 'vulkan_gpu_list_config*.txt.bak' 2>/dev/null"))
-            .filter { it.endsWith(".bak") }
+        val backups = lines(runCommand("find $BASE_DIR -maxdepth 4 -name 'vulkan_gpu_list_config*.txt.bak' 2>/dev/null")).filter { it.endsWith(".bak") }
         if (backups.isNotEmpty()) {
             runCommand(backups.joinToString("\n") { "cp '$it' '${it.removeSuffix(".bak")}' && rm '$it'" })
         }

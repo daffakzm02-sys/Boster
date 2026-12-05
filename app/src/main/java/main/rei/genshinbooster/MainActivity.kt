@@ -48,6 +48,12 @@ class MainActivity : AppCompatActivity() {
     private lateinit var cbClearCache: CheckBox
     private lateinit var cbStreaming: CheckBox
     private lateinit var cbMusic: CheckBox
+    
+    // Fitur Ekstra
+    private lateinit var cbFreezeBloat: CheckBox
+    private lateinit var cbNetTweak: CheckBox
+    private lateinit var cbThermal: CheckBox
+    
     private lateinit var btnLaunch: Button
     private var pulse: ObjectAnimator? = null
     private var busy = false
@@ -128,7 +134,6 @@ class MainActivity : AppCompatActivity() {
         val savedHz = Prefs.hz(this).takeIf { it > 0f }?.toInt() ?: screenHz
         etHz = createInput(cSistem, "Refresh Rate Layar (60/90)", savedHz.toString())
 
-        // Renderer: hanya tampil jika game terpilih adalah Genshin
         rendererGroup = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         rendererGroup.addView(UiKit.sectionTitle(this, "Renderer Sistem (Khusus Genshin)"))
         val cRender = UiKit.card(this)
@@ -155,6 +160,33 @@ class MainActivity : AppCompatActivity() {
         cbDns = addCheck(cFitur, "Ping Booster (Cloudflare DNS)", Prefs.dns(this))
         cbAuto = addCheck(cFitur, "Auto-Boost saat game di daftar dibuka", Prefs.isAutoBoost(this))
         addButton(cFitur, "Buka Pengaturan Aksesibilitas") { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+
+        // --- FITUR BARU DITAMBAHKAN DI SINI ---
+        val cEkstra = section("Fitur Ekstra (Eksperimental)")
+        cbFreezeBloat = addCheck(cEkstra, "Bekukan Bloatware Vivo (Hemat RAM)", Prefs.freezeBloat(this))
+        cbNetTweak = addCheck(cEkstra, "TCP Network Tweak (Kurangi Lag/Ping)", Prefs.netTweak(this))
+        
+        // Thermal Bypass dengan peringatan
+        var isThermalChecked = Prefs.thermalBypass(this)
+        cbThermal = CheckBox(this).apply {
+            text = "⚠️ [EKSTREM] Bypass Thermal (Matikan Pembatas Suhu)"
+            isChecked = isThermalChecked
+        }
+        UiKit.styleCheckBox(cbThermal)
+        cbThermal.setOnClickListener { view ->
+            val cb = view as CheckBox
+            if (cb.isChecked) {
+                AlertDialog.Builder(this)
+                    .setTitle("⚠️ PERINGATAN EKSTREM")
+                    .setMessage("Fitur ini akan mematikan sistem perlindungan suhu Android dan Vivo.\n\nHP Anda akan dipaksa bekerja 100% terus-menerus. Baterai bisa kembung, layar bisa rusak, dan komponen dalam bisa terbakar jika dipakai terlalu lama.\n\nGunakan hanya jika Anda benar-benar paham risikonya.")
+                    .setPositiveButton("Saya Mengerti") { _, _ -> /* biarkan checked */ }
+                    .setNegativeButton("Batal") { _, _ -> cb.isChecked = false }
+                    .setCancelable(false)
+                    .show()
+            }
+        }
+        cEkstra.addView(cbThermal)
+        // --------------------------------------
 
         val cMulti = section("Mode Multitasking")
         cbStreaming = addCheck(cMulti, "Mode Stream (lindungi TikTok/YT)", Prefs.isStreamingMode(this)) { Prefs.setStreamingMode(this, it) }
@@ -246,7 +278,6 @@ class MainActivity : AppCompatActivity() {
         gameBar.addView(add)
     }
 
-    /** Dipanggil saat game terpilih berubah: perbarui tombol bawah dan tampilan renderer. */
     private fun onGameChanged() {
         val pkg = Prefs.selectedGame(this)
         btnLaunch.text = if (pkg.isEmpty()) "Pilih atau tambah game dulu" else "Boost & Buka ${appLabel(pkg)}"
@@ -354,7 +385,6 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    /** Deteksi GPU butuh Shizuku, jadi dijalankan setelah izin ada (dan hanya sekali). */
     private fun refreshGpuInfo() {
         if (!::tvGpuInfo.isInitialized) return
         if (tvGpuInfo.text.startsWith("GPU Terdeteksi")) return
@@ -408,10 +438,20 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun saveInputs() {
-        // Keyboard Indonesia bisa mengetik koma sebagai desimal
         val hz = (etHz.text.toString().replace(',', '.').toFloatOrNull() ?: 60f).coerceIn(30f, 144f)
         val renderer = if (spinnerRenderer.selectedItemPosition == 1) "skiavk" else "opengl"
-        Prefs.saveSettings(this, hz, cbClearCache.isChecked, cbDns.isChecked, cbAuto.isChecked, renderer)
+        
+        // Simpan SEMUA pengaturan, termasuk 3 fitur baru
+        Prefs.saveSettings(
+            this, hz, 
+            cbClearCache.isChecked, 
+            cbDns.isChecked, 
+            cbAuto.isChecked, 
+            renderer,
+            cbFreezeBloat.isChecked,
+            cbNetTweak.isChecked,
+            cbThermal.isChecked
+        )
     }
 
     private fun applyBooster(launchGame: Boolean) {
