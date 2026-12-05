@@ -137,24 +137,51 @@ object ShizukuManager {
         runCommand(cmds.toString())
     }
 
-    // --- Fitur Ekstra ---
+    // --- Fitur Ekstra: Bekukan Bloatware Semua Merek ---
+    private val BLOATWARE_LIST = listOf(
+        // VIVO / iQOO
+        "com.vivo.gamewatch", "com.vivo.appfilter", "com.vivo.browser", 
+        "com.vivo.abe", "com.vivo.assistant", "com.vivo.smartmirror",
+        
+        // XIAOMI / REDMI / POCO
+        "com.miui.analytics", "com.miui.msa.global", "com.xiaomi.mipicks", 
+        "com.miui.videoplayer", "com.miui.player", "com.miui.bugreport",
+        
+        // SAMSUNG
+        "com.samsung.android.bixby.agent", "com.samsung.android.game.gamehome",
+        "com.samsung.android.app.spage", "com.samsung.android.aremoji",
+        "com.samsung.android.app.social", "com.samsung.android.mateagent",
+        
+        // OPPO / REALME
+        "com.coloros.gamespace", "com.oppo.usercenter", "com.heytap.browser",
+        "com.coloros.assistantscreen", "com.oppo.quicksearchbox",
+        
+        // HUAWEI / HONOR
+        "com.huawei.browser", "com.huawei.gameassistant", "com.huawei.hwid"
+    )
+
     fun freezeBloatware() {
-        val bloatList = listOf(
-            "com.vivo.gamewatch", "com.vivo.appfilter", "com.vivo.browser", 
-            "com.vivo.abe", "com.vivo.assistant", "com.vivo.smartmirror"
-        )
+        // 1. Ambil semua aplikasi yang terpasang di HP
+        val installed = lines(runCommand("pm list packages"))
+            .map { it.removePrefix("package:") }
+            .toSet()
+
         val cmds = StringBuilder()
-        for (pkg in bloatList) { cmds.append("pm disable-user --user 0 $pkg\n") }
+        for (pkg in BLOATWARE_LIST) {
+            // 2. Hanya bekukan jika aplikasi tersebut ada di HP ini
+            if (pkg in installed) {
+                cmds.append("pm disable-user --user 0 $pkg\n")
+            }
+        }
         runCommand(cmds.toString())
     }
 
     fun unfreezeBloatware() {
-        val bloatList = listOf(
-            "com.vivo.gamewatch", "com.vivo.appfilter", "com.vivo.browser", 
-            "com.vivo.abe", "com.vivo.assistant", "com.vivo.smartmirror"
-        )
         val cmds = StringBuilder()
-        for (pkg in bloatList) { cmds.append("pm enable $pkg\n") }
+        for (pkg in BLOATWARE_LIST) {
+            // Nyalakan kembali semua bloatware di daftar (abaikan jika tidak ada)
+            cmds.append("pm enable $pkg\n")
+        }
         runCommand(cmds.toString())
     }
 
