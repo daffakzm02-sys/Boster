@@ -71,7 +71,6 @@ object ShizukuManager {
             if (v.isEmpty()) continue
             if (v == "null") cmds.append("settings delete $ns $key\n") else cmds.append("settings put $ns $key '$v'\n")
         }
-        // Renderer dikosongkan untuk kembali ke default (skiagl)
         cmds.append("setprop debug.hwui.renderer \"\"\n")
         runCommand(cmds.toString())
         
@@ -115,7 +114,6 @@ object ShizukuManager {
                 cmds.append("am set-standby-bucket $pkg restricted\n")
                 killedList.add(pkg)
             }
-            // Trim-memory DIHAPUS dari aplikasi terlindungi agar tidak crash/glitch
         }
 
         Prefs.putString(ctx, "last_killed_apps", killedList.joinToString(","))
@@ -197,6 +195,14 @@ object ShizukuManager {
         runCommand("cmd game mode performance $pkg\nam set-standby-bucket $pkg active\ncmd deviceidle whitelist +$pkg")
     }
 
+    fun revertGameBoost(pkg: String) {
+        runCommand(
+            "cmd game mode standard $pkg\n" +
+            "cmd deviceidle whitelist -$pkg\n" +
+            "am set-standby-bucket $pkg working_set"
+        )
+    }
+
     fun applySystemTweaks(hz: Float) {
         runCommand(
             "settings put global window_animation_scale 0.0\n" +
@@ -211,7 +217,6 @@ object ShizukuManager {
         runCommand("settings put global private_dns_mode hostname\nsettings put global private_dns_specifier 1dot1dot1dot1.cloudflare-dns.com")
     }
 
-    // --- Config grafik Genshin ---
     private fun findGenshinFiles(suffix: String): List<String> {
         val folders = lines(runCommand("ls -1 $BASE_DIR 2>/dev/null"))
         val files = mutableListOf<String>()
@@ -250,7 +255,6 @@ object ShizukuManager {
         runCommand(files.joinToString("\n") { "sed -i 's/fps=[0-9]*/fps=$newFps/g' '$it'" })
     }
 
-    // --- Renderer / Vulkan ---
     private fun normalizeGpuName(raw: String): String {
         val m = Regex("""Adreno\s*(?:\(TM\)\s*)?(\d+)""", RegexOption.IGNORE_CASE).find(raw)
         return if (m != null) "Adreno (TM) ${m.groupValues[1]}" else raw.trim()

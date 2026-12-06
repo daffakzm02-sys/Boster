@@ -19,6 +19,7 @@ object Prefs {
     private const val KEY_FREEZE_BLOAT = "set_freeze_bloat"
     private const val KEY_THERMAL_BYPASS = "set_thermal_bypass"
     private const val KEY_IS_BOOSTED = "is_boosted"
+    private const val KEY_LAST_BOOSTED_GAME = "last_boosted_game"
 
     private fun sp(ctx: Context): SharedPreferences =
         ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -41,18 +42,30 @@ object Prefs {
     fun hz(ctx: Context): Float = sp(ctx).getFloat(KEY_HZ, 0f)
     fun res(ctx: Context): Float = sp(ctx).getFloat(KEY_RES, 0.7f)
     fun preset(ctx: Context): Int = sp(ctx).getInt(KEY_PRESET, 2)
+    
     fun clearCache(ctx: Context): Boolean = sp(ctx).getBoolean(KEY_CLEAR_CACHE, true)
+    fun setClearCache(ctx: Context, v: Boolean) = sp(ctx).edit().putBoolean(KEY_CLEAR_CACHE, v).apply()
+
     fun dns(ctx: Context): Boolean = sp(ctx).getBoolean(KEY_DNS, true)
+    fun setDns(ctx: Context, v: Boolean) = sp(ctx).edit().putBoolean(KEY_DNS, v).apply()
+
     fun isAutoBoost(ctx: Context): Boolean = sp(ctx).getBoolean(KEY_AUTO, false)
+    fun setAutoBoost(ctx: Context, v: Boolean) = sp(ctx).edit().putBoolean(KEY_AUTO, v).apply()
+
     fun renderer(ctx: Context): String = sp(ctx).getString(KEY_RENDERER, "") ?: ""
 
     fun freezeBloat(ctx: Context): Boolean = sp(ctx).getBoolean(KEY_FREEZE_BLOAT, false)
+    fun setFreezeBloat(ctx: Context, v: Boolean) = sp(ctx).edit().putBoolean(KEY_FREEZE_BLOAT, v).apply()
+
     fun thermalBypass(ctx: Context): Boolean = sp(ctx).getBoolean(KEY_THERMAL_BYPASS, false)
+    fun setThermalBypass(ctx: Context, v: Boolean) = sp(ctx).edit().putBoolean(KEY_THERMAL_BYPASS, v).apply()
 
     fun isBoosted(ctx: Context): Boolean = sp(ctx).getBoolean(KEY_IS_BOOSTED, false)
     fun setBoosted(ctx: Context, boosted: Boolean) = sp(ctx).edit().putBoolean(KEY_IS_BOOSTED, boosted).apply()
 
-    // saveSettings dirampingkan (netTweak dihapus)
+    fun getLastBoostedGame(ctx: Context): String? = sp(ctx).getString(KEY_LAST_BOOSTED_GAME, null)
+    fun setLastBoostedGame(ctx: Context, pkg: String) = sp(ctx).edit().putString(KEY_LAST_BOOSTED_GAME, pkg).apply()
+
     fun saveSettings(
         ctx: Context, hz: Float, clearCache: Boolean, dns: Boolean, auto: Boolean, renderer: String,
         freezeBloat: Boolean, thermalBypass: Boolean

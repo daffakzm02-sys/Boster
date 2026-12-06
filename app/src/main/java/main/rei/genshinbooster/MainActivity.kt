@@ -50,7 +50,6 @@ class MainActivity : AppCompatActivity() {
     private lateinit var cbMusic: CheckBox
     
     private lateinit var cbFreezeBloat: CheckBox
-    private lateinit var cbNetTweak: CheckBox
     private lateinit var cbThermal: CheckBox
     
     private lateinit var btnLaunch: Button
@@ -150,20 +149,25 @@ class MainActivity : AppCompatActivity() {
         cRender.addView(tvGpuInfo)
 
         val cClean = section("Pembersihan & Optimasi")
-        cbClearCache = addCheck(cClean, "Bersihkan SEMUA Cache Aplikasi", Prefs.clearCache(this))
+        cbClearCache = addCheck(cClean, "Bersihkan SEMUA Cache Aplikasi", Prefs.clearCache(this)) { 
+            Prefs.setClearCache(this, it) 
+        }
         addButton(cClean, "Kelola Whitelist Aplikasi (Jangan di-Kill)") { showAppPickerDialog() }
 
         val cFitur = section("Fitur Tambahan")
-        cbDns = addCheck(cFitur, "Ping Booster (Cloudflare DNS)", Prefs.dns(this))
-        cbAuto = addCheck(cFitur, "Auto-Boost saat game di daftar dibuka", Prefs.isAutoBoost(this))
+        cbDns = addCheck(cFitur, "Ping Booster (Cloudflare DNS)", Prefs.dns(this)) { 
+            Prefs.setDns(this, it) 
+        }
+        cbAuto = addCheck(cFitur, "Auto-Boost saat game di daftar dibuka", Prefs.isAutoBoost(this)) { 
+            Prefs.setAutoBoost(this, it) 
+        }
         addButton(cFitur, "Buka Pengaturan Aksesibilitas") { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
 
         val cEkstra = section("Fitur Ekstra (Eksperimental)")
-        // TEKS DIUBAH DI SINI (Vivo dihilangkan)
-        cbFreezeBloat = addCheck(cEkstra, "Bekukan Bloatware Sistem (Hemat RAM)", Prefs.freezeBloat(this))
-        
-        cbNetTweak = addCheck(cEkstra, "TCP Network Tweak (Kurangi Lag/Ping)", Prefs.netTweak(this))
-        
+        cbFreezeBloat = addCheck(cEkstra, "Bekukan Bloatware Sistem (Hemat RAM)", Prefs.freezeBloat(this)) { 
+            Prefs.setFreezeBloat(this, it) 
+        }
+
         var isThermalChecked = Prefs.thermalBypass(this)
         cbThermal = CheckBox(this).apply {
             text = "⚠️ [EKSTREM] Bypass Thermal (Matikan Pembatas Suhu)"
@@ -176,10 +180,17 @@ class MainActivity : AppCompatActivity() {
                 AlertDialog.Builder(this)
                     .setTitle("⚠️ PERINGATAN EKSTREM")
                     .setMessage("Fitur ini akan mematikan sistem perlindungan suhu Android dan pabrikan HP.\n\nHP Anda akan dipaksa bekerja 100% terus-menerus. Baterai bisa kembung, layar bisa rusak, dan komponen dalam bisa terbakar jika dipakai terlalu lama.\n\nGunakan hanya jika Anda benar-benar paham risikonya.")
-                    .setPositiveButton("Saya Mengerti") { _, _ -> }
-                    .setNegativeButton("Batal") { _, _ -> cb.isChecked = false }
+                    .setPositiveButton("Saya Mengerti") { _, _ -> 
+                        Prefs.setThermalBypass(this, true) 
+                    }
+                    .setNegativeButton("Batal") { _, _ -> 
+                        cb.isChecked = false
+                        Prefs.setThermalBypass(this, false)
+                    }
                     .setCancelable(false)
                     .show()
+            } else {
+                Prefs.setThermalBypass(this, false)
             }
         }
         cEkstra.addView(cbThermal)
@@ -198,8 +209,23 @@ class MainActivity : AppCompatActivity() {
             stopService(Intent(this, PerformanceWatchdog::class.java))
             stopService(Intent(this, OverlayMonitor::class.java))
             lifecycleScope.launch(Dispatchers.IO) {
-                try { BoostEngine.restore(this@MainActivity) } catch (e: Throwable) { }
-                withContext(Dispatchers.Main) { busy = false; toast("Sistem kembali normal.") }
+                val success = BoostEngine.restore(this@MainActivity)
+                withContext(Dispatchers.Main) {
+                    busy = false
+                    if (success) {
+                        toast("Sistem kembali normal.")
+                    } else {
+                        if (Prefs.isBoosted(this@MainActivity)) {
+                            AlertDialog.Builder(this@MainActivity)
+                                .setTitle("Shizuku Tidak Aktif")
+                                .setMessage("Pengaturan booster sebelumnya masih aktif, tapi Shizuku belum berjalan.\n\nSilakan jalankan aplikasi Shizuku (aktifkan lewat Wireless Debugging), lalu tekan 'Reset ke Normal' sekali lagi untuk mengembalikan sistem.")
+                                .setPositiveButton("Mengerti", null)
+                                .show()
+                        } else {
+                            toast("Sistem sudah normal atau Shizuku mati.")
+                        }
+                    }
+                }
             }
         }
 
@@ -426,7 +452,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun saveInputs() {
         val hz = (etHz.text.toString().replace(',', '.').toFloatOrNull() ?: 60f).coerceIn(30f, 144f)
-        val renderer = if (spinnerRenderer.selectedItemPosition == 1) "skiavk" else "opengl"
+        val renderer = if (spinnerRenderer.selectedItemPosition == 1) "skiavk" else ""
         
         Prefs.saveSettings(
             this, hz, 
@@ -435,7 +461,6 @@ class MainActivity : AppCompatActivity() {
             cbAuto.isChecked, 
             renderer,
             cbFreezeBloat.isChecked,
-            cbNetTweak.isChecked,
             cbThermal.isChecked
         )
     }
