@@ -1,4 +1,4 @@
-# Genshin Booster
+#  Booster
 
 Aplikasi booster performa berbasis Shizuku. Build lewat Codemagic (`codemagic.yaml`).
 
