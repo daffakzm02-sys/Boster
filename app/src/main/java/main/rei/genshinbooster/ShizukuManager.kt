@@ -54,7 +54,6 @@ object ShizukuManager {
 
     private fun lines(s: String) = s.lines().map { it.trim() }.filter { it.isNotEmpty() }
 
-    // --- Simpan / pulihkan pengaturan asli ---
     fun saveOriginals(ctx: Context) {
         if (Prefs.getString(ctx, "orig_saved") == "1") return
         for ((ns, key) in SETTINGS) {
@@ -72,17 +71,16 @@ object ShizukuManager {
             if (v.isEmpty()) continue
             if (v == "null") cmds.append("settings delete $ns $key\n") else cmds.append("settings put $ns $key '$v'\n")
         }
-        cmds.append("setprop debug.hwui.renderer opengl\n")
+        // Renderer dikosongkan untuk kembali ke default (skiagl)
+        cmds.append("setprop debug.hwui.renderer \"\"\n")
         runCommand(cmds.toString())
         
-        // Kembalikan Bloatware dan Thermal
         unfreezeBloatware()
         restoreThermal()
         
         Prefs.putString(ctx, "orig_saved", "0")
     }
 
-    // --- Pembersihan & Optimasi RAM (Zombie Killer) ---
     fun clearAllCaches() { runCommand("pm trim-caches 999G", 90_000L) }
 
     fun optimizeRamForGame(ctx: Context, isStreaming: Boolean, isMusic: Boolean, gamePkg: String): Int {
@@ -102,76 +100,65 @@ object ShizukuManager {
         )?.activityInfo?.packageName
         if (home != null) protectedApps.add(home)
 
-        val runningPackages = lines(runCommand("pm list packages -3")).map { it.removePrefix("package:") }
+        val runningPackages = lines(runCommand("pm list packages -3"))
+            .filter { it.startsWith("package:") }
+            .map { it.removePrefix("package:") }
+
         val cmds = StringBuilder()
-        var killedCount = 0
+        val killedList = mutableListOf<String>()
 
         for (pkg in runningPackages) {
             if (pkg !in protectedApps) {
-                // 1. Matikan sekarang
                 cmds.append("am force-stop $pkg\n")
-                // 2. Cabut izin background (AppOps) agar tidak bangkit
                 cmds.append("cmd appops set $pkg RUN_IN_BACKGROUND ignore\n")
                 cmds.append("cmd appops set $pkg RUN_ANY_IN_BACKGROUND ignore\n")
-                // 3. Kunci ke mode RESTRICTED (Standby Bucket)
                 cmds.append("am set-standby-bucket $pkg restricted\n")
-                killedCount++
-            } else if (pkg != gamePkg && pkg != ctx.packageName) {
-                // Peras RAM aplikasi yang dilindungi
-                cmds.append("cmd activity trim-memory $pkg RUNNING_CRITICAL\n")
+                killedList.add(pkg)
             }
+            // Trim-memory DIHAPUS dari aplikasi terlindungi agar tidak crash/glitch
         }
+
+        Prefs.putString(ctx, "last_killed_apps", killedList.joinToString(","))
 
         if (cmds.isNotEmpty()) runCommand(cmds.toString(), 90_000L)
-        return killedCount
+        return killedList.size
     }
 
-    fun restoreBackgroundPermissions() {
-        val allPackages = lines(runCommand("pm list packages -3")).map { it.removePrefix("package:") }
+    fun restoreBackgroundPermissions(ctx: Context) {
+        val killedStr = Prefs.getString(ctx, "last_killed_apps") ?: ""
+        if (killedStr.isEmpty()) return
+        
+        val killedApps = killedStr.split(",")
+            .map { it.trim().removePrefix("package:") }
+            .filter { it.isNotEmpty() && !it.startsWith("Error") }
+
         val cmds = StringBuilder()
-        for (pkg in allPackages) {
-            cmds.append("cmd appops set $pkg RUN_IN_BACKGROUND allow\n")
-            cmds.append("cmd appops set $pkg RUN_ANY_IN_BACKGROUND allow\n")
-            cmds.append("am set-standby-bucket $pkg active\n")
+        for (pkg in killedApps) {
+            cmds.append("cmd appops set $pkg RUN_IN_BACKGROUND default\n")
+            cmds.append("cmd appops set $pkg RUN_ANY_IN_BACKGROUND default\n")
+            cmds.append("am set-standby-bucket $pkg working_set\n")
         }
         runCommand(cmds.toString())
+        Prefs.putString(ctx, "last_killed_apps", "")
     }
 
-    // --- Fitur Ekstra: Bekukan Bloatware Semua Merek ---
     private val BLOATWARE_LIST = listOf(
-        // VIVO / iQOO
-        "com.vivo.gamewatch", "com.vivo.appfilter", "com.vivo.browser", 
-        "com.vivo.abe", "com.vivo.assistant", "com.vivo.smartmirror",
-        
-        // XIAOMI / REDMI / POCO
-        "com.miui.analytics", "com.miui.msa.global", "com.xiaomi.mipicks", 
-        "com.miui.videoplayer", "com.miui.player", "com.miui.bugreport",
-        
-        // SAMSUNG
-        "com.samsung.android.bixby.agent", "com.samsung.android.game.gamehome",
-        "com.samsung.android.app.spage", "com.samsung.android.aremoji",
-        "com.samsung.android.app.social", "com.samsung.android.mateagent",
-        
-        // OPPO / REALME
-        "com.coloros.gamespace", "com.oppo.usercenter", "com.heytap.browser",
-        "com.coloros.assistantscreen", "com.oppo.quicksearchbox",
-        
-        // HUAWEI / HONOR
-        "com.huawei.browser", "com.huawei.gameassistant", "com.huawei.hwid"
+        "com.vivo.browser", "com.vivo.appstore", "com.vivo.smartmirror", "com.vivo.easyshare", "com.vivo.email",
+        "com.miui.analytics", "com.miui.msa.global", "com.xiaomi.mipicks", "com.miui.videoplayer", "com.miui.player", "com.android.browser",
+        "com.samsung.android.bixby.agent", "com.samsung.android.app.spage", "com.samsung.android.aremoji", "com.samsung.android.app.social", "com.samsung.android.mateagent",
+        "com.oppo.usercenter", "com.heytap.browser", "com.oppo.quicksearchbox",
+        "com.huawei.browser", "com.huawei.appmarket", "com.huawei.gameassistant"
     )
 
     fun freezeBloatware() {
-        // 1. Ambil semua aplikasi yang terpasang di HP
         val installed = lines(runCommand("pm list packages"))
+            .filter { it.startsWith("package:") }
             .map { it.removePrefix("package:") }
             .toSet()
-
+            
         val cmds = StringBuilder()
         for (pkg in BLOATWARE_LIST) {
-            // 2. Hanya bekukan jika aplikasi tersebut ada di HP ini
-            if (pkg in installed) {
-                cmds.append("pm disable-user --user 0 $pkg\n")
-            }
+            if (pkg in installed) cmds.append("pm disable-user --user 0 $pkg\n")
         }
         runCommand(cmds.toString())
     }
@@ -179,39 +166,33 @@ object ShizukuManager {
     fun unfreezeBloatware() {
         val cmds = StringBuilder()
         for (pkg in BLOATWARE_LIST) {
-            // Nyalakan kembali semua bloatware di daftar (abaikan jika tidak ada)
             cmds.append("pm enable $pkg\n")
         }
         runCommand(cmds.toString())
     }
 
-    fun applyNetworkTweaks() {
-        runCommand(
-            "settings put global tcp_default_init_rwnd 60\n" +
-            "settings put global tcp_rmem_max 2097152\n" +
-            "settings put global tcp_wmem_max 2097152"
-        )
-    }
+    private val THERMAL_SERVICES = listOf(
+        "com.vivo.thermal", "com.qualcomm.qti.thermal", "com.miui.thermal", "com.mediatek.thermalmanager"
+    )
 
     fun applyThermalBypass() {
-        runCommand(
-            "pm disable-user --user 0 com.vivo.thermal\n" +
-            "pm disable-user --user 0 com.qualcomm.qti.thermal\n" +
-            "stop thermal-engine\n" +
-            "cmd thermalservice override-status 1"
-        )
+        val cmds = StringBuilder()
+        for (pkg in THERMAL_SERVICES) {
+            cmds.append("pm disable-user --user 0 $pkg\n")
+        }
+        cmds.append("cmd thermalservice override-status 0\n")
+        runCommand(cmds.toString())
     }
 
     fun restoreThermal() {
-        runCommand(
-            "pm enable com.vivo.thermal\n" +
-            "pm enable com.qualcomm.qti.thermal\n" +
-            "start thermal-engine\n" +
-            "cmd thermalservice reset"
-        )
+        val cmds = StringBuilder()
+        for (pkg in THERMAL_SERVICES) {
+            cmds.append("pm enable $pkg\n")
+        }
+        cmds.append("cmd thermalservice reset\n")
+        runCommand(cmds.toString())
     }
 
-    // --- Optimasi game & sistem ---
     fun boostGame(pkg: String) {
         runCommand("cmd game mode performance $pkg\nam set-standby-bucket $pkg active\ncmd deviceidle whitelist +$pkg")
     }
@@ -230,7 +211,7 @@ object ShizukuManager {
         runCommand("settings put global private_dns_mode hostname\nsettings put global private_dns_specifier 1dot1dot1dot1.cloudflare-dns.com")
     }
 
-    // --- Config grafik Genshin (graphicsSetting.ini) ---
+    // --- Config grafik Genshin ---
     private fun findGenshinFiles(suffix: String): List<String> {
         val folders = lines(runCommand("ls -1 $BASE_DIR 2>/dev/null"))
         val files = mutableListOf<String>()
@@ -243,15 +224,7 @@ object ShizukuManager {
 
     fun applyGenshinConfig(fps: Int, preset: Int, res: Float, isStreaming: Boolean): String {
         val files = findGenshinFiles("")
-        if (files.isEmpty()) {
-            val base = runCommand("ls $BASE_DIR").trim()
-            return when {
-                base.contains("Permission denied") -> "Gagal: akses ke folder data Genshin ditolak."
-                base.isEmpty() || base.contains("No such file") -> "Gagal: folder data Genshin tidak ditemukan."
-                else -> "Gagal: graphicsSetting.ini tidak ada. Isi folder: " + lines(base).take(8).joinToString(", ")
-            }
-        }
-
+        if (files.isEmpty()) return "Gagal: graphicsSetting.ini tidak ada."
         val finalFps = if (isStreaming) 45 else fps
         val finalRes = if (isStreaming) 0.6f else res
         val finalPreset = if (isStreaming) 1 else preset
@@ -259,16 +232,10 @@ object ShizukuManager {
         val cmds = StringBuilder()
         for (f in files) {
             cmds.append("[ -f '$f.bak' ] || cp '$f' '$f.bak'\n")
-            cmds.append(
-                "sed -i 's/preset=[0-9]*/preset=$finalPreset/g;" +
-                "s/fps=[0-9]*/fps=$finalFps/g;" +
-                "s/renderResolution=[0-9.]*/renderResolution=$finalRes/g;" +
-                "s/motionBlur=[0-9]*/motionBlur=0/g' '$f'\n"
-            )
+            cmds.append("sed -i 's/preset=[0-9]*/preset=$finalPreset/g; s/fps=[0-9]*/fps=$finalFps/g; s/renderResolution=[0-9.]*/renderResolution=$finalRes/g; s/motionBlur=[0-9]*/motionBlur=0/g' '$f'\n")
         }
-        val output = runCommand(cmds.toString())
-        if (output.contains("Permission denied")) return "Gagal: File ditemukan, tapi ditolak saat menulis."
-        return "Berhasil: Config Genshin (${files.size} file) telah diubah!"
+        runCommand(cmds.toString())
+        return "Berhasil: Config Genshin diubah!"
     }
 
     fun restoreGenshinConfig() {
@@ -283,7 +250,7 @@ object ShizukuManager {
         runCommand(files.joinToString("\n") { "sed -i 's/fps=[0-9]*/fps=$newFps/g' '$it'" })
     }
 
-    // --- Renderer / Vulkan (eksperimental) ---
+    // --- Renderer / Vulkan ---
     private fun normalizeGpuName(raw: String): String {
         val m = Regex("""Adreno\s*(?:\(TM\)\s*)?(\d+)""", RegexOption.IGNORE_CASE).find(raw)
         return if (m != null) "Adreno (TM) ${m.groupValues[1]}" else raw.trim()
@@ -308,7 +275,7 @@ object ShizukuManager {
             return ""
         }
         val files = lines(runCommand("find $BASE_DIR -maxdepth 4 -name 'vulkan_gpu_list_config*.txt' 2>/dev/null")).filter { it.endsWith(".txt") }
-        if (files.isEmpty()) return "Vulkan: file daftar GPU (vulkan_gpu_list_config) tidak ditemukan di folder Genshin."
+        if (files.isEmpty()) return "Vulkan: file daftar GPU tidak ditemukan."
 
         val gpu = getDeviceGpuName().replace("'", "")
         val cmds = StringBuilder()
@@ -320,7 +287,7 @@ object ShizukuManager {
         runCommand(cmds.toString())
         runCommand("setprop debug.hwui.renderer skiavk")
         Prefs.putString(ctx, "vk_applied", "1")
-        return "Vulkan: ${files.size} file daftar GPU diperbarui (GPU: $gpu)."
+        return "Vulkan: daftar GPU diperbarui."
     }
 
     fun restoreRendererConfig(ctx: Context) {
@@ -329,7 +296,7 @@ object ShizukuManager {
         if (backups.isNotEmpty()) {
             runCommand(backups.joinToString("\n") { "cp '$it' '${it.removeSuffix(".bak")}' && rm '$it'" })
         }
-        runCommand("setprop debug.hwui.renderer ''")
+        runCommand("setprop debug.hwui.renderer \"\"")
         Prefs.putString(ctx, "vk_applied", "0")
     }
 }

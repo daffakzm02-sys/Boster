@@ -16,11 +16,9 @@ object Prefs {
     private const val KEY_DNS = "set_dns"
     private const val KEY_AUTO = "set_auto"
     private const val KEY_RENDERER = "set_renderer"
-    
-    // --- FITUR BARU DITAMBAHKAN DI SINI ---
     private const val KEY_FREEZE_BLOAT = "set_freeze_bloat"
-    private const val KEY_NET_TWEAK = "set_net_tweak"
     private const val KEY_THERMAL_BYPASS = "set_thermal_bypass"
+    private const val KEY_IS_BOOSTED = "is_boosted"
 
     private fun sp(ctx: Context): SharedPreferences =
         ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -46,37 +44,34 @@ object Prefs {
     fun clearCache(ctx: Context): Boolean = sp(ctx).getBoolean(KEY_CLEAR_CACHE, true)
     fun dns(ctx: Context): Boolean = sp(ctx).getBoolean(KEY_DNS, true)
     fun isAutoBoost(ctx: Context): Boolean = sp(ctx).getBoolean(KEY_AUTO, false)
-    fun renderer(ctx: Context): String = sp(ctx).getString(KEY_RENDERER, "opengl") ?: "opengl"
+    fun renderer(ctx: Context): String = sp(ctx).getString(KEY_RENDERER, "") ?: ""
 
-    // --- GETTER FITUR BARU ---
-    fun freezeBloat(ctx: Context): Boolean = sp(ctx).getBoolean(KEY_FREEZE_BLOAT, true)
-    fun netTweak(ctx: Context): Boolean = sp(ctx).getBoolean(KEY_NET_TWEAK, true)
+    fun freezeBloat(ctx: Context): Boolean = sp(ctx).getBoolean(KEY_FREEZE_BLOAT, false)
     fun thermalBypass(ctx: Context): Boolean = sp(ctx).getBoolean(KEY_THERMAL_BYPASS, false)
 
-    // Versi ringkas: fps, resolusi, dan preset dibiarkan seperti tersimpan.
-    // DIPERBARUI: Menambahkan 3 parameter fitur baru di bagian paling belakang
+    fun isBoosted(ctx: Context): Boolean = sp(ctx).getBoolean(KEY_IS_BOOSTED, false)
+    fun setBoosted(ctx: Context, boosted: Boolean) = sp(ctx).edit().putBoolean(KEY_IS_BOOSTED, boosted).apply()
+
+    // saveSettings dirampingkan (netTweak dihapus)
     fun saveSettings(
         ctx: Context, hz: Float, clearCache: Boolean, dns: Boolean, auto: Boolean, renderer: String,
-        freezeBloat: Boolean, netTweak: Boolean, thermalBypass: Boolean
-    ) = saveSettings(ctx, fps(ctx), hz, res(ctx), preset(ctx), clearCache, dns, auto, renderer, freezeBloat, netTweak, thermalBypass)
+        freezeBloat: Boolean, thermalBypass: Boolean
+    ) = saveSettings(ctx, fps(ctx), hz, res(ctx), preset(ctx), clearCache, dns, auto, renderer, freezeBloat, thermalBypass)
 
-    // DIPERBARUI: Menyimpan 3 fitur baru
     fun saveSettings(
         ctx: Context, fps: Int, hz: Float, res: Float, preset: Int,
         clearCache: Boolean, dns: Boolean, auto: Boolean, renderer: String,
-        freezeBloat: Boolean, netTweak: Boolean, thermalBypass: Boolean
+        freezeBloat: Boolean, thermalBypass: Boolean
     ) {
         sp(ctx).edit()
             .putInt(KEY_FPS, fps).putFloat(KEY_HZ, hz).putFloat(KEY_RES, res).putInt(KEY_PRESET, preset)
             .putBoolean(KEY_CLEAR_CACHE, clearCache).putBoolean(KEY_DNS, dns)
             .putBoolean(KEY_AUTO, auto).putString(KEY_RENDERER, renderer)
             .putBoolean(KEY_FREEZE_BLOAT, freezeBloat)
-            .putBoolean(KEY_NET_TWEAK, netTweak)
             .putBoolean(KEY_THERMAL_BYPASS, thermalBypass)
             .apply()
     }
 
-    // --- Daftar game ---
     fun getGames(ctx: Context): List<String> =
         (getString(ctx, "games") ?: "").split(",").map { it.trim() }.filter { it.isNotEmpty() }
 

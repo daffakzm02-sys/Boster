@@ -49,7 +49,6 @@ class MainActivity : AppCompatActivity() {
     private lateinit var cbStreaming: CheckBox
     private lateinit var cbMusic: CheckBox
     
-    // Fitur Ekstra
     private lateinit var cbFreezeBloat: CheckBox
     private lateinit var cbNetTweak: CheckBox
     private lateinit var cbThermal: CheckBox
@@ -78,7 +77,6 @@ class MainActivity : AppCompatActivity() {
             setBackgroundResource(R.drawable.bg_gradient)
         }
 
-        // ---------- BAGIAN ATAS: judul + pemilih game ----------
         val header = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(20), dp(24), dp(20), dp(8))
@@ -103,7 +101,6 @@ class MainActivity : AppCompatActivity() {
         })
         root.addView(header)
 
-        // ---------- TENGAH: setelan booster (bisa digulir) ----------
         val scroll = ScrollView(this).apply { isFillViewport = true }
         val layout = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -161,12 +158,12 @@ class MainActivity : AppCompatActivity() {
         cbAuto = addCheck(cFitur, "Auto-Boost saat game di daftar dibuka", Prefs.isAutoBoost(this))
         addButton(cFitur, "Buka Pengaturan Aksesibilitas") { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
 
-        // --- FITUR BARU DITAMBAHKAN DI SINI ---
         val cEkstra = section("Fitur Ekstra (Eksperimental)")
-        cbFreezeBloat = addCheck(cEkstra, "Bekukan Bloatware Vivo (Hemat RAM)", Prefs.freezeBloat(this))
+        // TEKS DIUBAH DI SINI (Vivo dihilangkan)
+        cbFreezeBloat = addCheck(cEkstra, "Bekukan Bloatware Sistem (Hemat RAM)", Prefs.freezeBloat(this))
+        
         cbNetTweak = addCheck(cEkstra, "TCP Network Tweak (Kurangi Lag/Ping)", Prefs.netTweak(this))
         
-        // Thermal Bypass dengan peringatan
         var isThermalChecked = Prefs.thermalBypass(this)
         cbThermal = CheckBox(this).apply {
             text = "⚠️ [EKSTREM] Bypass Thermal (Matikan Pembatas Suhu)"
@@ -178,15 +175,14 @@ class MainActivity : AppCompatActivity() {
             if (cb.isChecked) {
                 AlertDialog.Builder(this)
                     .setTitle("⚠️ PERINGATAN EKSTREM")
-                    .setMessage("Fitur ini akan mematikan sistem perlindungan suhu Android dan Vivo.\n\nHP Anda akan dipaksa bekerja 100% terus-menerus. Baterai bisa kembung, layar bisa rusak, dan komponen dalam bisa terbakar jika dipakai terlalu lama.\n\nGunakan hanya jika Anda benar-benar paham risikonya.")
-                    .setPositiveButton("Saya Mengerti") { _, _ -> /* biarkan checked */ }
+                    .setMessage("Fitur ini akan mematikan sistem perlindungan suhu Android dan pabrikan HP.\n\nHP Anda akan dipaksa bekerja 100% terus-menerus. Baterai bisa kembung, layar bisa rusak, dan komponen dalam bisa terbakar jika dipakai terlalu lama.\n\nGunakan hanya jika Anda benar-benar paham risikonya.")
+                    .setPositiveButton("Saya Mengerti") { _, _ -> }
                     .setNegativeButton("Batal") { _, _ -> cb.isChecked = false }
                     .setCancelable(false)
                     .show()
             }
         }
         cEkstra.addView(cbThermal)
-        // --------------------------------------
 
         val cMulti = section("Mode Multitasking")
         cbStreaming = addCheck(cMulti, "Mode Stream (lindungi TikTok/YT)", Prefs.isStreamingMode(this)) { Prefs.setStreamingMode(this, it) }
@@ -209,7 +205,6 @@ class MainActivity : AppCompatActivity() {
 
         UiKit.entrance(layout)
 
-        // ---------- BAGIAN BAWAH: bar untuk membuka game ----------
         val bottomBar = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(20), dp(8), dp(20), dp(14))
@@ -230,8 +225,6 @@ class MainActivity : AppCompatActivity() {
         Shizuku.addRequestPermissionResultListener(permListener)
         Shizuku.addBinderReceivedListenerSticky(binderListener)
     }
-
-    // ---------- Daftar game ----------
 
     private fun initDefaultGames() {
         if (Prefs.getString(this, "games_init") != null) return
@@ -343,8 +336,6 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    // ---------- UI helper ----------
-
     private fun addButton(parent: LinearLayout, text: String, primary: Boolean = false, onClick: () -> Unit): Button {
         val b = if (primary) UiKit.primaryButton(this, text, onClick) else UiKit.secondaryButton(this, text, onClick)
         parent.addView(b)
@@ -394,8 +385,6 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    // ---------- Lifecycle ----------
-
     override fun onResume() {
         super.onResume()
         updateStatus()
@@ -411,8 +400,6 @@ class MainActivity : AppCompatActivity() {
         Shizuku.removeBinderReceivedListener(binderListener)
         super.onDestroy()
     }
-
-    // ---------- Aksi ----------
 
     private fun showAppPickerDialog() {
         toast("Memuat daftar aplikasi...")
@@ -441,7 +428,6 @@ class MainActivity : AppCompatActivity() {
         val hz = (etHz.text.toString().replace(',', '.').toFloatOrNull() ?: 60f).coerceIn(30f, 144f)
         val renderer = if (spinnerRenderer.selectedItemPosition == 1) "skiavk" else "opengl"
         
-        // Simpan SEMUA pengaturan, termasuk 3 fitur baru
         Prefs.saveSettings(
             this, hz, 
             cbClearCache.isChecked, 
