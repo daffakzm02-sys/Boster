@@ -2,106 +2,75 @@ package com.rei.genshinbooster
 
 import android.accessibilityservice.AccessibilityService
 import android.content.Intent
-import android.content.pm.ApplicationInfo
-import android.content.pm.PackageManager
 import android.os.Handler
 import android.os.Looper
-import android.os.SystemClock
 import android.provider.Settings
 import android.view.accessibility.AccessibilityEvent
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 
 class AutoBoostService : AccessibilityService() {
+    private var currentGame: String? = null
     private val handler = Handler(Looper.getMainLooper())
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private var activeGame: String? = null
-    private var lastPackage = ""
-    private var lastCacheClear = 0L
 
-    // Reset ditunda 3 detik supaya keyboard/dialog sebentar tidak dianggap keluar dari game
-    private val resetRunnable = Runnable {
-        activeGame = null
-        stopService(Intent(this, PerformanceWatchdog::class.java))
-        scope.launch {
-            BoostEngine.restore(applicationContext)
-            Notif.alert(applicationContext, "Auto-Boost selesai", "Sistem kembali normal.")
+    private val restoreRunnable = Runnable {
+        val game = currentGame ?: return@Runnable
+        currentGame = null
+        CoroutineScope(Dispatchers.IO).launch {
+            BoostEngine.restore(this@AutoBoostService)
         }
+        stopService(Intent(this@AutoBoostService, PerformanceWatchdog::class.java))
+        stopService(Intent(this@AutoBoostService, OverlayMonitor::class.java))
     }
 
+    // PERBAIKAN 2: Logika di onServiceConnected dihapus agar tidak memicu reset saat service di-restart OS.
     override fun onServiceConnected() {
         super.onServiceConnected()
-        activeGame = null
-        lastPackage = ""
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        if (event?.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
-        val pkg = event.packageName?.toString() ?: return
-        if (pkg in ignoredPackages()) return
-        if (pkg == lastPackage) return
-        lastPackage = pkg
-        if (!Prefs.isAutoBoost(this)) return
+        if (event?.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+            val pkg = event.packageName?.toString() ?: return
+            
+            // Abaikan UI sistem, aplikasi kita, dan Keyboard
+            if (pkg == "android" || pkg == "com.android.systemui" || pkg == packageName) return
+            val ime = Settings.Secure.getString(contentResolver, Settings.Secure.DEFAULT_INPUT_METHOD)?.substringBefore('/') ?: ""
+            if (pkg == ime) return
 
-        if (pkg in Prefs.getGames(this)) {
-            handler.removeCallbacks(resetRunnable)
-            if (activeGame != pkg) {
-                activeGame = pkg
-                try {
-                    ContextCompat.startForegroundService(this, Intent(this, PerformanceWatchdog::class.java))
-                } catch (e: Exception) { }
-                // Perintah Shizuku bersifat blocking, jadi jangan dijalankan di main thread
-                scope.launch {
-                    val msg = BoostEngine.boost(applicationContext, pkg)
-                    Notif.alert(applicationContext, "Auto-Boost Aktif", msg)
+            val games = Prefs.getGames(this)
+            val isAutoBoostEnabled = Prefs.isAutoBoost(this)
+            
+            // JIKA YANG DIBUKA ADALAH GAME
+            if (pkg in games) {
+                if (isAutoBoostEnabled) {
+                    handler.removeCallbacks(restoreRunnable)
                 }
+
+                if (currentGame != pkg) {
+                    currentGame = if (isAutoBoostEnabled) pkg else null
+                    
+                    if (isAutoBoostEnabled) {
+                        CoroutineScope(Dispatchers.IO).launch {
+                            BoostEngine.boost(this@AutoBoostService, pkg)
+                        }
+                        try { 
+                            ContextCompat.startForegroundService(this@AutoBoostService, Intent(this@AutoBoostService, PerformanceWatchdog::class.java))
+                            val overlayIntent = Intent(this@AutoBoostService, OverlayMonitor::class.java).putExtra("GAME_PKG", pkg)
+                            ContextCompat.startForegroundService(this@AutoBoostService, overlayIntent)
+                        } catch (e: Exception) { }
+                    }
+                }
+            } 
+            // JIKA PINDAH KE APLIKASI LAIN
+            else if (currentGame != null && isAutoBoostEnabled) {
+                // PERBAIKAN 1: Hanya jalankan restore jika Auto-Boost aktif
+                handler.removeCallbacks(restoreRunnable)
+                handler.postDelayed(restoreRunnable, 3000)
             }
-        } else if (activeGame != null) {
-            handler.postDelayed(resetRunnable, 3000)
-        } else if (Prefs.clearCache(this) && isGame(pkg)) {
-            handler.postDelayed({
-                val now = SystemClock.elapsedRealtime()
-                // Maksimal sekali per 10 menit agar game tidak stutter karena cache terus dihapus
-                if (lastPackage == pkg && now - lastCacheClear > 10 * 60 * 1000L) {
-                    lastCacheClear = now
-                    scope.launch { ShizukuManager.clearAllCaches() }
-                }
-            }, 2000)
         }
     }
 
-    private fun ignoredPackages(): Set<String> {
-        val s = mutableSetOf(
-            "android", "com.android.systemui", packageName,
-            "com.google.android.permissioncontroller", "com.android.permissioncontroller"
-        )
-        Settings.Secure.getString(contentResolver, Settings.Secure.DEFAULT_INPUT_METHOD)
-            ?.substringBefore('/')?.let { s.add(it) }
-        packageManager.resolveActivity(
-            Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME),
-            PackageManager.MATCH_DEFAULT_ONLY
-        )?.activityInfo?.packageName?.let { s.add(it) }
-        return s
-    }
-
-    private fun isGame(packageName: String): Boolean {
-        return try {
-            val info = packageManager.getApplicationInfo(packageName, 0)
-            @Suppress("DEPRECATION")
-            (info.flags and ApplicationInfo.FLAG_IS_GAME) != 0 ||
-                info.category == ApplicationInfo.CATEGORY_GAME
-        } catch (e: Exception) { false }
-    }
-
     override fun onInterrupt() {}
-
-    override fun onDestroy() {
-        handler.removeCallbacksAndMessages(null)
-        scope.cancel()
-        super.onDestroy()
-    }
 }

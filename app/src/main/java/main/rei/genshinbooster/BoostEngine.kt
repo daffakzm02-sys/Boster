@@ -13,7 +13,11 @@ object BoostEngine {
             if (!ShizukuManager.checkPermission()) return@synchronized "Izin Shizuku belum ada."
 
             val isGenshin = gamePkg == GENSHIN
-            val renderer = if (isGenshin) Prefs.renderer(ctx) else ""
+            val renderer = if (isGenshin) Prefs.getGameProfileRenderer(ctx, gamePkg).ifEmpty { Prefs.renderer(ctx) } else ""
+            
+            val profileHz = Prefs.getGameProfileHz(ctx, gamePkg)
+            val hz = profileHz.takeIf { it > 0f } ?: Prefs.hz(ctx).takeIf { it > 0f } ?: screenHz(ctx)
+
             val clearCache = Prefs.clearCache(ctx)
             val useDns = Prefs.dns(ctx)
             val isStreaming = Prefs.isStreamingMode(ctx)
@@ -23,20 +27,19 @@ object BoostEngine {
             val thermalBypass = Prefs.thermalBypass(ctx)
 
             ShizukuManager.saveOriginals(ctx)
+            ShizukuManager.optimizeSelf(ctx)
             
             Prefs.setBoosted(ctx, true)
             Prefs.setLastBoostedGame(ctx, gamePkg)
 
             if (clearCache) ShizukuManager.clearAllCaches()
-
             val killedCount = ShizukuManager.optimizeRamForGame(ctx, isStreaming, isMusic, gamePkg)
             
-            if (freezeBloat) ShizukuManager.freezeBloatware()
+            if (freezeBloat) ShizukuManager.freezeBloatware(ctx)
             if (thermalBypass) ShizukuManager.applyThermalBypass()
 
-            ShizukuManager.applySystemTweaks(screenHz(ctx))
+            ShizukuManager.applySystemTweaks(hz)
             if (useDns) ShizukuManager.enableCloudflareDns()
-            
             ShizukuManager.boostGame(gamePkg)
 
             val rendererResult = if (isGenshin) {
@@ -49,7 +52,7 @@ object BoostEngine {
             var msg = "Sistem dioptimasi ($killedCount app dimatikan)."
             if (isGenshin) {
                 val apiName = if (renderer == "skiavk") "Vulkan (Eksperimental)" else "OpenGL (Default)"
-                msg += "\nRenderer: $apiName"
+                msg += "\nRenderer: $apiName | Hz: ${hz.toInt()}"
             }
             if (rendererResult.isNotEmpty()) msg += "\n$rendererResult"
             msg
@@ -58,7 +61,6 @@ object BoostEngine {
         }
     }
 
-    // PERBAIKAN: Menggunakan return synchronized dan menghapus return di dalam blok
     fun restore(ctx: Context): Boolean = synchronized(lock) {
         try {
             if (!ShizukuManager.checkPermission()) {
@@ -67,16 +69,14 @@ object BoostEngine {
                 val lastGame = Prefs.getLastBoostedGame(ctx)
                 if (!lastGame.isNullOrEmpty()) {
                     ShizukuManager.revertGameBoost(lastGame)
-                    Prefs.setLastBoostedGame(ctx, "")
                 }
-
-                ShizukuManager.restoreOriginals(ctx)
+                val settingsOk = ShizukuManager.restoreOriginals(ctx)
                 ShizukuManager.restoreRendererConfig(ctx)
-                ShizukuManager.restoreGenshinConfig()
-                ShizukuManager.restoreBackgroundPermissions(ctx)
-                
-                Prefs.setBoosted(ctx, false)
-                true
+                val appsOk = ShizukuManager.restoreBackgroundPermissions(ctx)
+                val ok = settingsOk && appsOk
+                if (ok) Prefs.setLastBoostedGame(ctx, "")
+                Prefs.setBoosted(ctx, !ok)
+                ok
             }
         } catch (e: Throwable) { 
             false 

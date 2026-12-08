@@ -14,18 +14,15 @@ import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
 import android.text.InputType
+import android.view.Gravity
+import android.view.LayoutInflater
 import android.view.View
-import android.widget.Button
-import android.widget.CheckBox
-import android.widget.EditText
-import android.widget.HorizontalScrollView
-import android.widget.LinearLayout
-import android.widget.ScrollView
-import android.widget.Spinner
-import android.widget.TextView
-import android.widget.Toast
+import android.view.ViewGroup
+import android.widget.*
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
@@ -48,11 +45,10 @@ class MainActivity : AppCompatActivity() {
     private lateinit var cbClearCache: CheckBox
     private lateinit var cbStreaming: CheckBox
     private lateinit var cbMusic: CheckBox
-    
     private lateinit var cbFreezeBloat: CheckBox
     private lateinit var cbThermal: CheckBox
-    
     private lateinit var btnLaunch: Button
+    
     private var pulse: ObjectAnimator? = null
     private var busy = false
     private var selectedWhitelist = mutableSetOf<String>()
@@ -64,6 +60,29 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        
+        val splash = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setBackgroundColor(Color.parseColor("#0F0620"))
+            val icon = ImageView(this@MainActivity).apply {
+                setImageResource(android.R.drawable.ic_menu_compass)
+                layoutParams = LinearLayout.LayoutParams(200, 200)
+            }
+            addView(icon)
+            addView(TextView(this@MainActivity).apply {
+                text = "GENSHIN BOOSTER"
+                setTextColor(UiKit.PURPLE_LIGHT)
+                textSize = 20f
+                setPadding(0, 24, 0, 0)
+            })
+        }
+        setContentView(splash)
+
+        Handler(Looper.getMainLooper()).postDelayed({ initMainUI() }, 1000)
+    }
+
+    private fun initMainUI() {
         selectedWhitelist = Prefs.getWhitelist(this).toMutableSet()
         initDefaultGames()
 
@@ -149,24 +168,16 @@ class MainActivity : AppCompatActivity() {
         cRender.addView(tvGpuInfo)
 
         val cClean = section("Pembersihan & Optimasi")
-        cbClearCache = addCheck(cClean, "Bersihkan SEMUA Cache Aplikasi", Prefs.clearCache(this)) { 
-            Prefs.setClearCache(this, it) 
-        }
+        cbClearCache = addCheck(cClean, "Bersihkan SEMUA Cache Aplikasi", Prefs.clearCache(this)) { Prefs.setClearCache(this, it) }
         addButton(cClean, "Kelola Whitelist Aplikasi (Jangan di-Kill)") { showAppPickerDialog() }
 
         val cFitur = section("Fitur Tambahan")
-        cbDns = addCheck(cFitur, "Ping Booster (Cloudflare DNS)", Prefs.dns(this)) { 
-            Prefs.setDns(this, it) 
-        }
-        cbAuto = addCheck(cFitur, "Auto-Boost saat game di daftar dibuka", Prefs.isAutoBoost(this)) { 
-            Prefs.setAutoBoost(this, it) 
-        }
+        cbDns = addCheck(cFitur, "Ping Booster (Cloudflare DNS)", Prefs.dns(this)) { Prefs.setDns(this, it) }
+        cbAuto = addCheck(cFitur, "Auto-Boost saat game di daftar dibuka", Prefs.isAutoBoost(this)) { Prefs.setAutoBoost(this, it) }
         addButton(cFitur, "Buka Pengaturan Aksesibilitas") { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
 
         val cEkstra = section("Fitur Ekstra (Eksperimental)")
-        cbFreezeBloat = addCheck(cEkstra, "Bekukan Bloatware Sistem (Hemat RAM)", Prefs.freezeBloat(this)) { 
-            Prefs.setFreezeBloat(this, it) 
-        }
+        cbFreezeBloat = addCheck(cEkstra, "Bekukan Bloatware Sistem (Hemat RAM)", Prefs.freezeBloat(this)) { Prefs.setFreezeBloat(this, it) }
 
         var isThermalChecked = Prefs.thermalBypass(this)
         cbThermal = CheckBox(this).apply {
@@ -180,13 +191,8 @@ class MainActivity : AppCompatActivity() {
                 AlertDialog.Builder(this)
                     .setTitle("⚠️ PERINGATAN EKSTREM")
                     .setMessage("Fitur ini akan mematikan sistem perlindungan suhu Android dan pabrikan HP.\n\nHP Anda akan dipaksa bekerja 100% terus-menerus. Baterai bisa kembung, layar bisa rusak, dan komponen dalam bisa terbakar jika dipakai terlalu lama.\n\nGunakan hanya jika Anda benar-benar paham risikonya.")
-                    .setPositiveButton("Saya Mengerti") { _, _ -> 
-                        Prefs.setThermalBypass(this, true) 
-                    }
-                    .setNegativeButton("Batal") { _, _ -> 
-                        cb.isChecked = false
-                        Prefs.setThermalBypass(this, false)
-                    }
+                    .setPositiveButton("Saya Mengerti") { _, _ -> Prefs.setThermalBypass(this, true) }
+                    .setNegativeButton("Batal") { _, _ -> cb.isChecked = false; Prefs.setThermalBypass(this, false) }
                     .setCancelable(false)
                     .show()
             } else {
@@ -217,8 +223,8 @@ class MainActivity : AppCompatActivity() {
                     } else {
                         if (Prefs.isBoosted(this@MainActivity)) {
                             AlertDialog.Builder(this@MainActivity)
-                                .setTitle("Shizuku Tidak Aktif")
-                                .setMessage("Pengaturan booster sebelumnya masih aktif, tapi Shizuku belum berjalan.\n\nSilakan jalankan aplikasi Shizuku (aktifkan lewat Wireless Debugging), lalu tekan 'Reset ke Normal' sekali lagi untuk mengembalikan sistem.")
+                                .setTitle("Reset Belum Tuntas")
+                                .setMessage("Sebagian pengaturan booster mungkin masih aktif. Pastikan Shizuku berjalan.\n\nSilakan jalankan aplikasi Shizuku (aktifkan lewat Wireless Debugging), lalu tekan 'Reset ke Normal' sekali lagi untuk mengembalikan sistem.")
                                 .setPositiveButton("Mengerti", null)
                                 .show()
                         } else {
@@ -250,34 +256,39 @@ class MainActivity : AppCompatActivity() {
 
         Shizuku.addRequestPermissionResultListener(permListener)
         Shizuku.addBinderReceivedListenerSticky(binderListener)
+        
+        updateStatus()
+
+        // PERBAIKAN: Deteksi sesi Boost yang menggantung (Crash / dibunuh sistem)
+        if (Prefs.isBoosted(this)) {
+            AlertDialog.Builder(this)
+                .setTitle("Sesi Boost Aktif")
+                .setMessage("Sistem mendeteksi sesi Boost dari sebelumnya mungkin masih aktif. Ingin mengembalikan HP ke kondisi normal?")
+                .setPositiveButton("Reset Sekarang") { _, _ ->
+                    lifecycleScope.launch(Dispatchers.IO) {
+                        val success = BoostEngine.restore(this@MainActivity)
+                        withContext(Dispatchers.Main) {
+                            if (success) toast("Sistem kembali normal.")
+                            else toast("Reset belum tuntas. Cek Shizuku lalu coba lagi.")
+                        }
+                    }
+                }
+                .setNegativeButton("Biarkan", null)
+                .show()
+        }
     }
 
     private fun initDefaultGames() {
         if (Prefs.getString(this, "games_init") != null) return
-        val defaults = listOf(
-            BoostEngine.GENSHIN, "com.mobile.legends", "com.dts.freefireth", "com.dts.freefiremax",
-            "com.tencent.ig", "com.HoYoverse.hkrpgoversea", "com.activision.callofduty.shooter"
-        )
-        val installed = defaults.filter {
-            try { packageManager.getApplicationInfo(it, 0); true } catch (e: Exception) { false }
-        }
+        val defaults = listOf(BoostEngine.GENSHIN, "com.mobile.legends", "com.dts.freefireth", "com.dts.freefiremax", "com.tencent.ig", "com.HoYoverse.hkrpgoversea", "com.activision.callofduty.shooter")
+        val installed = defaults.filter { try { packageManager.getApplicationInfo(it, 0); true } catch (e: Exception) { false } }
         Prefs.saveGames(this, installed)
         Prefs.putString(this, "games_init", "1")
     }
 
-    private fun appLabel(pkg: String): String = try {
-        packageManager.getApplicationLabel(packageManager.getApplicationInfo(pkg, 0)).toString()
-    } catch (e: Exception) { pkg }
-
-    private fun appIcon(pkg: String): Drawable? = try {
-        packageManager.getApplicationIcon(pkg)
-    } catch (e: Exception) { null }
-
-    private fun isGameApp(i: ApplicationInfo): Boolean {
-        @Suppress("DEPRECATION")
-        val flag = (i.flags and ApplicationInfo.FLAG_IS_GAME) != 0
-        return flag || i.category == ApplicationInfo.CATEGORY_GAME
-    }
+    private fun appLabel(pkg: String): String = try { packageManager.getApplicationLabel(packageManager.getApplicationInfo(pkg, 0)).toString() } catch (e: Exception) { pkg }
+    private fun appIcon(pkg: String): Drawable? = try { packageManager.getApplicationIcon(pkg) } catch (e: Exception) { null }
+    private fun isGameApp(i: ApplicationInfo): Boolean { @Suppress("DEPRECATION") val flag = (i.flags and ApplicationInfo.FLAG_IS_GAME) != 0; return flag || i.category == ApplicationInfo.CATEGORY_GAME }
 
     private fun rebuildGameBar() {
         gameBar.removeAllViews()
@@ -301,16 +312,30 @@ class MainActivity : AppCompatActivity() {
         val pkg = Prefs.selectedGame(this)
         btnLaunch.text = if (pkg.isEmpty()) "Pilih atau tambah game dulu" else "Boost & Buka ${appLabel(pkg)}"
         rendererGroup.visibility = if (pkg == BoostEngine.GENSHIN) View.VISIBLE else View.GONE
+        
+        if (pkg.isNotEmpty()) {
+            val profileHz = Prefs.getGameProfileHz(this, pkg)
+            if (profileHz > 0) {
+                etHz.setText(profileHz.toInt().toString())
+            } else {
+                @Suppress("DEPRECATION")
+                val screenHz = windowManager.defaultDisplay.refreshRate.toInt()
+                etHz.setText(screenHz.toString())
+            }
+            
+            val profileRenderer = Prefs.getGameProfileRenderer(this, pkg)
+            if (profileRenderer.isNotEmpty()) {
+                spinnerRenderer.setSelection(if (profileRenderer == "skiavk") 1 else 0)
+            }
+        }
     }
 
-    private fun onLaunchClicked() {
-        if (Prefs.selectedGame(this).isEmpty()) showAddGameDialog() else applyBooster(launchGame = true)
-    }
+    private fun onLaunchClicked() { if (Prefs.selectedGame(this).isEmpty()) showAddGameDialog() else applyBooster(launchGame = true) }
 
     private fun confirmRemoveGame(pkg: String) {
         AlertDialog.Builder(this)
             .setTitle("Hapus dari daftar?")
-            .setMessage("${appLabel(pkg)} akan dihapus dari daftar game (aplikasinya tidak ikut terhapus).")
+            .setMessage("${appLabel(pkg)} akan dihapus dari daftar game.")
             .setPositiveButton("Hapus") { _, _ ->
                 Prefs.saveGames(this, Prefs.getGames(this) - pkg)
                 rebuildGameBar()
@@ -330,36 +355,91 @@ class MainActivity : AppCompatActivity() {
                 .map { it.activityInfo.applicationInfo }
                 .distinctBy { it.packageName }
                 .filter { it.packageName != packageName && it.packageName !in existing }
-                .sortedWith(
-                    compareByDescending<ApplicationInfo> { isGameApp(it) }
-                        .thenBy { pm.getApplicationLabel(it).toString().lowercase() }
-                )
-            val names = apps.map { (if (isGameApp(it)) "🎮 " else "") + pm.getApplicationLabel(it) }.toTypedArray()
-            val pkgs = apps.map { it.packageName }
-            val chosen = mutableSetOf<String>()
-
+                .sortedWith(compareByDescending<ApplicationInfo> { isGameApp(it) }.thenBy { pm.getApplicationLabel(it).toString().lowercase() })
+            
             withContext(Dispatchers.Main) {
                 if (isFinishing || isDestroyed) return@withContext
-                if (apps.isEmpty()) { toast("Tidak ada aplikasi lain untuk ditambahkan."); return@withContext }
-                AlertDialog.Builder(this@MainActivity)
-                    .setTitle("Tambah game ke daftar")
-                    .setMultiChoiceItems(names, BooleanArray(apps.size)) { _, which, isChecked ->
-                        if (isChecked) chosen.add(pkgs[which]) else chosen.remove(pkgs[which])
+                if (apps.isEmpty()) { toast("Tidak ada aplikasi lain."); return@withContext }
+                showCustomAppDialog("Tambah game ke daftar", apps, emptyArray()) { chosen ->
+                    if (chosen.isNotEmpty()) {
+                        val wasEmpty = Prefs.getGames(this@MainActivity).isEmpty()
+                        Prefs.saveGames(this@MainActivity, Prefs.getGames(this@MainActivity) + chosen)
+                        if (wasEmpty) Prefs.setSelectedGame(this@MainActivity, chosen.first())
+                        rebuildGameBar()
+                        onGameChanged()
+                        toast("${chosen.size} game ditambahkan.")
                     }
-                    .setPositiveButton("Tambah") { _, _ ->
-                        if (chosen.isNotEmpty()) {
-                            val wasEmpty = Prefs.getGames(this@MainActivity).isEmpty()
-                            Prefs.saveGames(this@MainActivity, Prefs.getGames(this@MainActivity) + chosen)
-                            if (wasEmpty) Prefs.setSelectedGame(this@MainActivity, chosen.first())
-                            rebuildGameBar()
-                            onGameChanged()
-                            toast("${chosen.size} game ditambahkan.")
-                        }
-                    }
-                    .setNegativeButton("Batal", null)
-                    .show()
+                }
             }
         }
+    }
+
+    private fun showAppPickerDialog() {
+        toast("Memuat daftar aplikasi...")
+        lifecycleScope.launch(Dispatchers.IO) {
+            val pm = packageManager
+            val userApps = pm.getInstalledApplications(PackageManager.GET_META_DATA).filter { (it.flags and ApplicationInfo.FLAG_SYSTEM) == 0 }.sortedBy { pm.getApplicationLabel(it).toString() }
+            
+            withContext(Dispatchers.Main) {
+                if (isFinishing || isDestroyed) return@withContext
+                showCustomAppDialog("Pilih Aplikasi yang Tidak Boleh di-Kill", userApps, selectedWhitelist.toTypedArray()) { chosen ->
+                    selectedWhitelist.clear()
+                    selectedWhitelist.addAll(chosen)
+                    Prefs.saveWhitelist(this@MainActivity, selectedWhitelist)
+                    toast("${selectedWhitelist.size} aplikasi dilindungi.")
+                }
+            }
+        }
+    }
+
+    private fun showCustomAppDialog(title: String, apps: List<ApplicationInfo>, preChecked: Array<String>, onSave: (Set<String>) -> Unit) {
+        val dialogView = LayoutInflater.from(this).inflate(R.layout.dialog_app_picker, null)
+        val listView = dialogView.findViewById<ListView>(R.id.listApps)
+        val tvTitle = dialogView.findViewById<TextView>(R.id.tvDialogTitle)
+        val btnCancel = dialogView.findViewById<Button>(R.id.btnCancel)
+        val btnSave = dialogView.findViewById<Button>(R.id.btnSave)
+        
+        tvTitle.text = title
+        val chosen = preChecked.toMutableSet()
+
+        val adapter = object : BaseAdapter() {
+            override fun getCount() = apps.size
+            override fun getItem(position: Int) = apps[position]
+            override fun getItemId(position: Int) = position.toLong()
+            override fun getView(position: Int, convertView: View?, parent: ViewGroup?): View {
+                val view = convertView ?: LayoutInflater.from(this@MainActivity).inflate(R.layout.item_app_checkbox, parent, false)
+                val app = apps[position]
+                val icon = view.findViewById<ImageView>(R.id.imgAppIcon)
+                val name = view.findViewById<TextView>(R.id.tvAppName)
+                val cb = view.findViewById<CheckBox>(R.id.cbSelect)
+                
+                icon.setImageDrawable(appIcon(app.packageName))
+                name.text = appLabel(app.packageName)
+                cb.isChecked = chosen.contains(app.packageName)
+                
+                view.setOnClickListener {
+                    if (chosen.contains(app.packageName)) chosen.remove(app.packageName) else chosen.add(app.packageName)
+                    notifyDataSetChanged()
+                }
+                return view
+            }
+        }
+        
+        listView.adapter = adapter
+        
+        val dialog = AlertDialog.Builder(this)
+            .setView(dialogView)
+            .create()
+            
+        dialog.window?.setBackgroundDrawableResource(android.R.color.transparent)
+        
+        btnCancel.setOnClickListener { dialog.dismiss() }
+        btnSave.setOnClickListener {
+            onSave(chosen)
+            dialog.dismiss()
+        }
+        
+        dialog.show()
     }
 
     private fun addButton(parent: LinearLayout, text: String, primary: Boolean = false, onClick: () -> Unit): Button {
@@ -385,10 +465,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun toast(msg: String) = Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
-
-    private fun startForegroundServiceSafe(cls: Class<*>) {
-        try { ContextCompat.startForegroundService(this, Intent(this, cls)) } catch (e: Exception) { toast("Gagal: ${e.message}") }
-    }
+    private fun startForegroundServiceSafe(cls: Class<*>) { try { ContextCompat.startForegroundService(this, Intent(this, cls)) } catch (e: Exception) { toast("Gagal: ${e.message}") } }
 
     private fun updateStatus() {
         if (!::tvStatus.isInitialized) return
@@ -414,12 +491,14 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         updateStatus()
-        pulse = ObjectAnimator.ofFloat(btnLaunch, View.ALPHA, 1f, 0.78f).apply {
-            duration = 1100; repeatCount = ValueAnimator.INFINITE; repeatMode = ValueAnimator.REVERSE; start()
+        if(::btnLaunch.isInitialized) {
+            pulse = ObjectAnimator.ofFloat(btnLaunch, View.ALPHA, 1f, 0.78f).apply {
+                duration = 1100; repeatCount = ValueAnimator.INFINITE; repeatMode = ValueAnimator.REVERSE; start()
+            }
         }
     }
 
-    override fun onPause() { pulse?.cancel(); btnLaunch.alpha = 1f; super.onPause() }
+    override fun onPause() { pulse?.cancel(); if(::btnLaunch.isInitialized) btnLaunch.alpha = 1f; super.onPause() }
 
     override fun onDestroy() {
         Shizuku.removeRequestPermissionResultListener(permListener)
@@ -427,41 +506,21 @@ class MainActivity : AppCompatActivity() {
         super.onDestroy()
     }
 
-    private fun showAppPickerDialog() {
-        toast("Memuat daftar aplikasi...")
-        lifecycleScope.launch(Dispatchers.IO) {
-            val pm = packageManager
-            val userApps = pm.getInstalledApplications(PackageManager.GET_META_DATA).filter { (it.flags and ApplicationInfo.FLAG_SYSTEM) == 0 }.sortedBy { pm.getApplicationLabel(it).toString() }
-            val appNames = userApps.map { pm.getApplicationLabel(it).toString() }.toTypedArray()
-            val packageNames = userApps.map { it.packageName }.toTypedArray()
-            val checked = BooleanArray(userApps.size) { selectedWhitelist.contains(packageNames[it]) }
-
-            withContext(Dispatchers.Main) {
-                if (isFinishing || isDestroyed) return@withContext
-                AlertDialog.Builder(this@MainActivity)
-                    .setTitle("Pilih Aplikasi yang Tidak Boleh di-Kill")
-                    .setMultiChoiceItems(appNames, checked) { _, which, isChecked ->
-                        if (isChecked) selectedWhitelist.add(packageNames[which]) else selectedWhitelist.remove(packageNames[which])
-                    }
-                    .setPositiveButton("Simpan") { _, _ -> Prefs.saveWhitelist(this@MainActivity, selectedWhitelist); toast("${selectedWhitelist.size} aplikasi dilindungi.") }
-                    .setNegativeButton("Batal", null)
-                    .show()
-            }
-        }
-    }
-
     private fun saveInputs() {
+        val pkg = Prefs.selectedGame(this)
         val hz = (etHz.text.toString().replace(',', '.').toFloatOrNull() ?: 60f).coerceIn(30f, 144f)
         val renderer = if (spinnerRenderer.selectedItemPosition == 1) "skiavk" else ""
         
+        if (pkg.isNotEmpty()) {
+            Prefs.saveGameProfile(this, pkg, hz, renderer)
+        }
+
         Prefs.saveSettings(
             this, hz, 
             cbClearCache.isChecked, 
             cbDns.isChecked, 
             cbAuto.isChecked, 
-            renderer,
-            cbFreezeBloat.isChecked,
-            cbThermal.isChecked
+            renderer
         )
     }
 
@@ -480,10 +539,11 @@ class MainActivity : AppCompatActivity() {
                 busy = false
                 if (isFinishing || isDestroyed) return@withContext
                 startForegroundServiceSafe(PerformanceWatchdog::class.java)
+                
                 AlertDialog.Builder(this@MainActivity)
-                    .setTitle("Hasil Booster")
+                    .setTitle("✅ Booster Aktif")
                     .setMessage(msg)
-                    .setPositiveButton("OK") { _, _ ->
+                    .setPositiveButton("Siap Main") { _, _ ->
                         if (launchGame) {
                             val i = packageManager.getLaunchIntentForPackage(pkg)
                             if (i != null) startActivity(i) else toast("Game belum terpasang.")
