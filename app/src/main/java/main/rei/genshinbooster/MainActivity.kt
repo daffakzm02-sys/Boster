@@ -66,12 +66,13 @@ class MainActivity : AppCompatActivity() {
             gravity = Gravity.CENTER
             setBackgroundColor(Color.parseColor("#0F0620"))
             val icon = ImageView(this@MainActivity).apply {
-                setImageResource(android.R.drawable.ic_menu_compass)
+                setImageResource(R.mipmap.ic_launcher)
                 layoutParams = LinearLayout.LayoutParams(200, 200)
             }
             addView(icon)
             addView(TextView(this@MainActivity).apply {
-                text = "GENSHIN BOOSTER"
+                text = getString(R.string.app_name).uppercase()
+                gravity = Gravity.CENTER
                 setTextColor(UiKit.PURPLE_LIGHT)
                 textSize = 20f
                 setPadding(0, 24, 0, 0)
