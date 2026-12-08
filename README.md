@@ -1,4 +1,6 @@
-#  Booster
+# Game Booster
+
+Booster performa untuk banyak game (pilih dan tambah game sendiri). Setelan renderer Vulkan khusus Genshin.
 
 Aplikasi booster performa berbasis Shizuku. Build lewat Codemagic (`codemagic.yaml`).
 
