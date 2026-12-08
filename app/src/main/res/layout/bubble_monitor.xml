@@ -1,1 +1,102 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/bubbleContainer"
+    android:layout_width="wrap_content"
+    android:layout_height="wrap_content"
+    android:orientation="vertical"
+    android:background="#CC1E1E1E"
+    android:padding="8dp"
+    android:layout_margin="8dp">
 
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:gravity="center_vertical"
+        android:paddingBottom="8dp">
+
+        <ImageView
+            android:id="@+id/ivSettings"
+            android:layout_width="32dp"
+            android:layout_height="32dp"
+            android:src="@android:drawable/ic_menu_more"
+            android:contentDescription="Settings"
+            android:background="?android:attr/selectableItemBackground" />
+
+        <TextView
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:text="MONITOR"
+            android:textColor="#B39DDB"
+            android:textSize="10sp"
+            android:textStyle="bold"
+            android:gravity="center" />
+
+        <ImageView
+            android:id="@+id/ivClose"
+            android:layout_width="32dp"
+            android:layout_height="32dp"
+            android:src="@android:drawable/ic_menu_close_clear_cancel"
+            android:contentDescription="Close"
+            android:background="?android:attr/selectableItemBackground" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:id="@+id/layoutContent"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:visibility="gone">
+
+        <TextView
+            android:id="@+id/tvTemp"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="🌡 0°C | 🔋 0°C"
+            android:textColor="#FFFFFF"
+            android:textSize="12sp"
+            android:paddingBottom="4dp"/>
+
+        <TextView
+            android:id="@+id/tvRam"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="🧠 0 MB"
+            android:textColor="#FFFFFF"
+            android:textSize="12sp"
+            android:paddingBottom="4dp"/>
+
+        <TextView
+            android:id="@+id/tvPing"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="📶 -- ms"
+            android:textColor="#FFFFFF"
+            android:textSize="12sp"
+            android:paddingBottom="8dp"/>
+
+        <Button
+            android:id="@+id/btnReboost"
+            android:layout_width="match_parent"
+            android:layout_height="48dp"
+            android:text="Boost Ulang"
+            android:textSize="12sp"
+            android:textColor="#FFFFFF"
+            android:backgroundTint="#673AB7"
+            android:padding="0dp"
+            android:layout_marginBottom="4dp"
+            android:minHeight="0dp"/>
+
+        <Button
+            android:id="@+id/btnWhatsapp"
+            android:layout_width="match_parent"
+            android:layout_height="48dp"
+            android:text="WA: Beku"
+            android:textSize="12sp"
+            android:textColor="#FFFFFF"
+            android:backgroundTint="#FF5252"
+            android:padding="0dp"
+            android:minHeight="0dp"/>
+    </LinearLayout>
+</LinearLayout>
