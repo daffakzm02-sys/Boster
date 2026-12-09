@@ -218,10 +218,9 @@ class OverlayMonitor : Service() {
         val header = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
         val btnSettings = label("⚙", 20f).apply { setPadding(dp(6), 0, dp(6), 0) }
         val title = label("MONITOR", 12f).apply { gravity = Gravity.CENTER; typeface = Typeface.DEFAULT_BOLD }
-        val btnClose = label("✕", 18f).apply { setPadding(dp(8), 0, dp(6), 0) }
-        header.addView(btnSettings)
+        header.addView(View(this), LinearLayout.LayoutParams(dp(32), 1))   // penyeimbang agar judul tetap di tengah
         header.addView(title, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-        header.addView(btnClose)
+        header.addView(btnSettings)
         panel.addView(header)
 
         // Baris atas: FPS | CPU | GPU | baterai
@@ -265,18 +264,25 @@ class OverlayMonitor : Service() {
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH,
             PixelFormat.TRANSLUCENT
         ).apply { y = dp(8) }
 
         root.alpha = Prefs.getBubbleOpacity(this)
+        root.setOnTouchListener { _, e ->
+            if (e.action == MotionEvent.ACTION_OUTSIDE && panel.visibility == View.VISIBLE && settingsView == null) {
+                setExpanded(false)
+            }
+            false
+        }
         arrangeSide(root)
         wm.addView(root, params)
 
         setupSwipe(handle, opening = true)
         setupSwipe(panel, opening = false)
 
-        btnClose.setOnClickListener { stopSelf() }
         btnSettings.setOnClickListener { showSettingsOverlay() }
 
         updateWaButtonUI()
