@@ -61,6 +61,7 @@ class OverlayMonitor : Service() {
     private lateinit var ringCpu: RingView
     private lateinit var ringGpu: RingView
     private lateinit var tvFps: TextView
+    private lateinit var tvFpsHint: TextView
     private lateinit var tvBattery: TextView
     private lateinit var tvInfo: TextView
     private lateinit var tileWa: Tile
@@ -78,8 +79,9 @@ class OverlayMonitor : Service() {
 
     // Cache nama layer game di SurfaceFlinger agar tidak dicari ulang tiap pembacaan
     private var fpsLayer: String? = null
-    private var fpsLayerPkg: String? = null
     private var prevLastTs = 0L
+    private var fpsNextDiscovery = 0L
+    private var lastFpsHint = ""
 
     private val updateRunnable = object : Runnable {
         override fun run() {
@@ -231,7 +233,8 @@ class OverlayMonitor : Service() {
 
         val left = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER }
         left.addView(tvFps)
-        left.addView(small("FPS"))
+        tvFpsHint = small("FPS")
+        left.addView(tvFpsHint)
         val right = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER }
         right.addView(tvBattery)
         right.addView(small("Baterai"))
@@ -365,41 +368,54 @@ class OverlayMonitor : Service() {
 
     private fun shQuote(s: String) = "'" + s.replace("'", "'\\''") + "'"
 
-    // Satu perintah shell untuk semua data agar hanya ada satu proses tiap 2 detik
-    private fun usageCommand(pkg: String?): String {
+    private data class Sample(val cpu: Int, val gpu: Int, val fps: Int, val hint: String)
+
+    // Satu perintah shell untuk semua data agar hanya ada satu proses tiap 2 detik.
+    // Pencarian aplikasi di layar dan layar game (lebih berat) hanya dilakukan saat belum ada layer tersimpan.
+    private fun usageCommand(fallbackPkg: String?, discover: Boolean): String {
         val base = "echo CPU; head -n 1 /proc/stat; " +
             "echo GPUP; cat /sys/class/kgsl/kgsl-3d0/gpu_busy_percentage 2>/dev/null; " +
             "echo GPUB; cat /sys/class/kgsl/kgsl-3d0/gpubusy 2>/dev/null; "
-        if (pkg.isNullOrEmpty()) return base + "echo END"
-
         val cached = fpsLayer
-        val fps = if (cached != null && fpsLayerPkg == pkg) {
-            "echo LAYER; echo CACHED; echo LAT; dumpsys SurfaceFlinger --latency ${shQuote(cached)}; "
-        } else {
-            "L=\$(dumpsys SurfaceFlinger --list 2>/dev/null | grep -F '$pkg' | grep -vi background | grep -i surfaceview | head -n 1); " +
-            "[ -z \"\$L\" ] && L=\$(dumpsys SurfaceFlinger --list 2>/dev/null | grep -F '$pkg' | grep -vi background | head -n 1); " +
-            "echo LAYER; echo \"\$L\"; echo LAT; [ -n \"\$L\" ] && dumpsys SurfaceFlinger --latency \"\$L\"; "
+        if (!discover) {
+            return if (cached != null) {
+                base + "echo LAYER; echo CACHED; echo LAT; dumpsys SurfaceFlinger --latency ${shQuote(cached)}; echo END"
+            } else base + "echo END"
         }
-        return base + fps + "echo END"
+        val fb = (fallbackPkg ?: "").replace("'", "")
+        val find =
+            // Aplikasi yang sedang di layar (bukan game yang dipilih di aplikasi), cadangan: game terpilih
+            "F=\$(dumpsys window 2>/dev/null | grep -m1 mCurrentFocus); " +
+            "P=\$(echo \"\$F\" | sed -n 's/.* \\([A-Za-z0-9_.]*\\)\\/.*/\\1/p'); " +
+            "[ -z \"\$P\" ] && P='$fb'; " +
+            "if [ -n \"\$P\" ]; then " +
+                "L=\$(dumpsys SurfaceFlinger --list 2>/dev/null | grep -F \"\$P\" | grep -vi background | grep -i surfaceview | head -n 1); " +
+                "[ -z \"\$L\" ] && L=\$(dumpsys SurfaceFlinger --list 2>/dev/null | grep -F \"\$P\" | grep -vi background | head -n 1); " +
+            "fi; " +
+            "echo PKG; echo \"\$P\"; echo LAYER; echo \"\$L\"; echo LAT; [ -n \"\$L\" ] && dumpsys SurfaceFlinger --latency \"\$L\"; "
+        return base + find + "echo END"
     }
 
     private fun refreshUsage() {
         if (usageBusy) return
         usageBusy = true
-        val pkg = activeGamePkg ?: Prefs.selectedGame(this)
+        val fallback = activeGamePkg ?: Prefs.selectedGame(this)
+        val discover = fpsLayer == null && SystemClock.elapsedRealtime() >= fpsNextDiscovery
         scope.launch {
-            val out = try { ShizukuManager.runCommand(usageCommand(pkg), 5_000L) } catch (e: Throwable) { "" }
-            val (cpu, gpu, fps) = if (out.startsWith("Error")) Triple(-1, -1, -1) else parseUsage(out, pkg)
+            val out = try {
+                ShizukuManager.runCommand(usageCommand(fallback, discover), if (discover) 10_000L else 4_000L)
+            } catch (e: Throwable) { "" }
+            val sample = if (out.startsWith("Error")) Sample(-1, -1, -1, "Shizuku?") else parseUsage(out, discover)
             withContext(Dispatchers.Main) {
-                ringCpu.percent = cpu
-                ringGpu.percent = gpu
-                showFps(fps)
+                ringCpu.percent = sample.cpu
+                ringGpu.percent = sample.gpu
+                showFps(sample.fps, sample.hint)
                 usageBusy = false
             }
         }
     }
 
-    private fun showFps(fps: Int) {
+    private fun showFps(fps: Int, hint: String) {
         val text = if (fps < 0) "--" else fps.toString()
         val color = when {
             fps >= 50 -> Color.parseColor("#7CFFB2")
@@ -409,12 +425,13 @@ class OverlayMonitor : Service() {
         }
         tvFps.text = text
         tvFps.setTextColor(color)
+        tvFpsHint.text = if (fps >= 0 || hint.isEmpty()) "FPS" else "FPS · $hint"
         tvFpsMini.text = text
         tvFpsMini.setTextColor(color)
     }
 
     // Dibaca lewat Shizuku karena /proc/stat, sensor GPU, dan SurfaceFlinger diblokir untuk aplikasi biasa
-    private fun parseUsage(out: String, pkg: String?): Triple<Int, Int, Int> {
+    private fun parseUsage(out: String, discover: Boolean): Sample {
         val lines = out.lines().map { it.trim() }
         fun block(marker: String): List<String> {
             val i = lines.indexOf(marker)
@@ -447,28 +464,41 @@ class OverlayMonitor : Service() {
         }
 
         var fps = -1
-        if (!pkg.isNullOrEmpty()) {
+        var hint = lastFpsHint
+        if (!out.contains("END")) {
+            hint = "lambat"          // perintah terpotong batas waktu
+        } else {
             val layer = block("LAYER").firstOrNull()
+            val pkgFound = block("PKG").firstOrNull()
             if (!layer.isNullOrEmpty() && layer != "CACHED") {
                 fpsLayer = layer
-                fpsLayerPkg = pkg
+                prevLastTs = 0L
             }
-            fps = parseFps(block("LAT"))
-            // Tidak ada data frame: layer mungkin berganti (game dibuka ulang), cari lagi lain kali
-            if (fps < 0) fpsLayer = null
+            if (fpsLayer != null) {
+                fps = parseFps(block("LAT"))
+                if (fps < 0) { hint = "data?"; fpsLayer = null }   // layer ada tapi tanpa data frame
+            } else if (discover) {
+                hint = if (pkgFound.isNullOrEmpty()) "tak ada app" else "layer?"
+            }
         }
-        return Triple(cpu, gpu, fps)
+        if (discover && fpsLayer == null) fpsNextDiscovery = SystemClock.elapsedRealtime() + 6_000L
+        lastFpsHint = hint
+        return Sample(cpu, gpu, fps, hint)
     }
 
     /**
      * Keluaran `dumpsys SurfaceFlinger --latency`: baris pertama periode refresh, lalu hingga 127 baris
-     * "diinginkan, ditampilkan, siap" dalam nanodetik. FPS = jumlah frame ditampilkan dalam 1 detik terakhir.
+     * "diinginkan, ditampilkan, siap" dalam nanodetik. Kolom "ditampilkan" dipakai; jika kosong, kolom lain.
+     * FPS = jumlah frame dalam 1 detik terakhir.
      */
     private fun parseFps(lat: List<String>): Int {
-        val ts = lat.drop(1).mapNotNull { line ->
-            val p = line.trim().split(Regex("\\s+"))
-            if (p.size >= 2) p[1].toLongOrNull() else null
-        }.filter { it > 0L && it < Long.MAX_VALUE / 2 }
+        val rows = lat.drop(1).map { it.trim().split(Regex("\\s+")) }
+        var ts: List<Long> = emptyList()
+        for (col in intArrayOf(1, 2, 0)) {
+            val v = rows.mapNotNull { p -> if (p.size > col) p[col].toLongOrNull() else null }
+                .filter { it > 0L && it < Long.MAX_VALUE / 2 }
+            if (v.size >= 2) { ts = v; break }
+        }
         if (ts.size < 2) return -1
 
         val last = ts.max()
@@ -618,7 +648,7 @@ class OverlayMonitor : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     companion object {
-        private val MARKERS = setOf("CPU", "GPUP", "GPUB", "LAYER", "LAT", "END")
+        private val MARKERS = setOf("CPU", "GPUP", "GPUB", "PKG", "LAYER", "LAT", "END")
     }
 
     /** Cincin persentase. percent < 0 berarti belum ada data ("--"). */
