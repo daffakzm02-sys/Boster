@@ -82,6 +82,9 @@ class OverlayMonitor : Service() {
     private var prevLastTs = 0L
     private var fpsNextDiscovery = 0L
     private var lastFpsHint = ""
+    private var fpsMode = 0                       // 0 = SurfaceFlinger --latency, 1 = TimeStats (cadangan)
+    private var prevTsFrames = HashMap<String, Long>()
+    private var prevTsTime = 0L
 
     private val updateRunnable = object : Runnable {
         override fun run() {
@@ -376,6 +379,10 @@ class OverlayMonitor : Service() {
         val base = "echo CPU; head -n 1 /proc/stat; " +
             "echo GPUP; cat /sys/class/kgsl/kgsl-3d0/gpu_busy_percentage 2>/dev/null; " +
             "echo GPUB; cat /sys/class/kgsl/kgsl-3d0/gpubusy 2>/dev/null; "
+        if (fpsMode == 1) {
+            return base + "dumpsys SurfaceFlinger --timestats -enable >/dev/null 2>&1; " +
+                "echo TS; dumpsys SurfaceFlinger --timestats -dump; echo END"
+        }
         val cached = fpsLayer
         if (!discover) {
             return if (cached != null) {
@@ -400,7 +407,7 @@ class OverlayMonitor : Service() {
         if (usageBusy) return
         usageBusy = true
         val fallback = activeGamePkg ?: Prefs.selectedGame(this)
-        val discover = fpsLayer == null && SystemClock.elapsedRealtime() >= fpsNextDiscovery
+        val discover = fpsMode == 0 && fpsLayer == null && SystemClock.elapsedRealtime() >= fpsNextDiscovery
         scope.launch {
             val out = try {
                 ShizukuManager.runCommand(usageCommand(fallback, discover), if (discover) 10_000L else 4_000L)
@@ -467,6 +474,11 @@ class OverlayMonitor : Service() {
         var hint = lastFpsHint
         if (!out.contains("END")) {
             hint = "lambat"          // perintah terpotong batas waktu
+        } else if (fpsMode == 1) {
+            // Cadangan: hitung dari selisih jumlah frame tiap layer (TimeStats SurfaceFlinger)
+            val v = parseTimeStats(block("TS"))
+            fps = if (v >= 0) v else -1
+            hint = when (v) { -2 -> "timestats?"; -1 -> "mengukur"; else -> "" }
         } else {
             val layer = block("LAYER").firstOrNull()
             val pkgFound = block("PKG").firstOrNull()
@@ -476,14 +488,58 @@ class OverlayMonitor : Service() {
             }
             if (fpsLayer != null) {
                 fps = parseFps(block("LAT"))
-                if (fps < 0) { hint = "data?"; fpsLayer = null }   // layer ada tapi tanpa data frame
+                if (fps < 0) {
+                    // Layer ada tapi ROM tidak memberi data frame: pindah ke cara TimeStats
+                    hint = "data?"
+                    fpsLayer = null
+                    fpsMode = 1
+                    prevTsTime = 0L
+                    prevTsFrames.clear()
+                }
             } else if (discover) {
                 hint = if (pkgFound.isNullOrEmpty()) "tak ada app" else "layer?"
             }
         }
-        if (discover && fpsLayer == null) fpsNextDiscovery = SystemClock.elapsedRealtime() + 6_000L
+        if (discover && fpsLayer == null && fpsMode == 0) fpsNextDiscovery = SystemClock.elapsedRealtime() + 6_000L
         lastFpsHint = hint
         return Sample(cpu, gpu, fps, hint)
+    }
+
+    /**
+     * Keluaran `dumpsys SurfaceFlinger --timestats -dump` memuat "layerName = ..." dan "totalFrames = N" tiap layer.
+     * FPS = selisih totalFrames antar dua pembacaan dibagi selisih waktu, diambil dari layer tersibuk
+     * (game). Mengembalikan -2 jika tidak ada layer sama sekali, -1 untuk pembacaan pertama.
+     */
+    private fun parseTimeStats(lines: List<String>): Int {
+        val now = SystemClock.elapsedRealtime()
+        val layerRe = Regex("^layerName\\s*=\\s*(.+)$")
+        val framesRe = Regex("^totalFrames\\s*=\\s*(\\d+)")
+        val cur = HashMap<String, Long>()
+        var layer: String? = null
+        for (raw in lines) {
+            val l = raw.trim()
+            val m1 = layerRe.find(l)
+            if (m1 != null) { layer = m1.groupValues[1].trim(); continue }
+            val m2 = framesRe.find(l)
+            if (m2 != null && layer != null) {
+                cur[layer] = m2.groupValues[1].toLongOrNull() ?: continue
+            }
+        }
+        if (cur.isEmpty()) return -2
+
+        val ignore = listOf(packageName, "systemui", "StatusBar", "NavigationBar", "Wallpaper", "ScreenDecor", "InputMethod")
+        var best = -1.0
+        if (prevTsTime > 0L && now > prevTsTime) {
+            val dt = (now - prevTsTime) / 1000.0
+            for ((name, frames) in cur) {
+                if (ignore.any { name.contains(it, ignoreCase = true) }) continue
+                val before = prevTsFrames[name] ?: continue
+                if (frames >= before) best = Math.max(best, (frames - before) / dt)
+            }
+        }
+        prevTsFrames = cur
+        prevTsTime = now
+        return if (best < 0.0) -1 else Math.round(best).toInt().coerceIn(0, 240)
     }
 
     /**
@@ -648,7 +704,7 @@ class OverlayMonitor : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     companion object {
-        private val MARKERS = setOf("CPU", "GPUP", "GPUB", "PKG", "LAYER", "LAT", "END")
+        private val MARKERS = setOf("CPU", "GPUP", "GPUB", "PKG", "LAYER", "LAT", "TS", "END")
     }
 
     /** Cincin persentase. percent < 0 berarti belum ada data ("--"). */
