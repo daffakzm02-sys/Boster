@@ -31,7 +31,6 @@ object BoostEngine {
             
             Prefs.setBoosted(ctx, true)
             Prefs.setLastBoostedGame(ctx, gamePkg)
-            Prefs.putString(ctx, "boost_mode", "boost")
 
             if (clearCache) ShizukuManager.clearAllCaches()
             val killedCount = ShizukuManager.optimizeRamForGame(ctx, isStreaming, isMusic, gamePkg)
@@ -77,41 +76,10 @@ object BoostEngine {
                 val ok = settingsOk && appsOk
                 if (ok) Prefs.setLastBoostedGame(ctx, "")
                 Prefs.setBoosted(ctx, !ok)
-                if (ok) Prefs.putString(ctx, "boost_mode", "hemat")
                 ok
             }
         } catch (e: Throwable) { 
             false 
-        }
-    }
-
-    /**
-     * Dipakai tab mode di panel overlay.
-     * "hemat" = kembali normal, "seimbang" = boost ringan (aplikasi lain tidak dimatikan), selain itu = boost penuh.
-     */
-    fun applyMode(ctx: Context, gamePkg: String, mode: String): String {
-        return when (mode) {
-            "hemat" ->
-                if (restore(ctx)) "Mode Normal: pengaturan dikembalikan."
-                else "Gagal mengembalikan ke normal. Cek Shizuku lalu coba lagi."
-            "seimbang" -> synchronized(lock) {
-                try {
-                    if (!ShizukuManager.checkPermission()) return@synchronized "Izin Shizuku belum ada."
-                    // Dari mode BOOST: pulihkan dulu aplikasi yang sudah dimatikan/dibatasi
-                    if (Prefs.getString(ctx, "boost_mode") == "boost") restore(ctx)
-                    ShizukuManager.saveOriginals(ctx)
-                    Prefs.setBoosted(ctx, true)
-                    Prefs.setLastBoostedGame(ctx, gamePkg)
-                    val hz = Prefs.getGameProfileHz(ctx, gamePkg).takeIf { it > 0f } ?: screenHz(ctx)
-                    ShizukuManager.boostGame(gamePkg)
-                    ShizukuManager.applySystemTweaks(hz)
-                    Prefs.putString(ctx, "boost_mode", "seimbang")
-                    "Mode Seimbang: prioritas game aktif, aplikasi lain tidak dimatikan."
-                } catch (e: Throwable) {
-                    "Mode Seimbang gagal: ${e.message}"
-                }
-            }
-            else -> boost(ctx, gamePkg)
         }
     }
 

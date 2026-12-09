@@ -20,9 +20,12 @@ class AutoBoostService : AccessibilityService() {
         currentGame = null
         CoroutineScope(Dispatchers.IO).launch {
             BoostEngine.restore(this@AutoBoostService)
+            // Overlay tetap hidup selama proses game masih berjalan (mis. hanya pindah sebentar ke aplikasi lain)
+            val pids = ShizukuManager.runCommand("pidof $game", 8_000L).trim()
+            val gameAlive = pids.isNotEmpty() && pids.all { it.isDigit() || it == ' ' }
+            if (!gameAlive) stopService(Intent(this@AutoBoostService, OverlayMonitor::class.java))
         }
         stopService(Intent(this@AutoBoostService, PerformanceWatchdog::class.java))
-        stopService(Intent(this@AutoBoostService, OverlayMonitor::class.java))
     }
 
     // PERBAIKAN 2: Logika di onServiceConnected dihapus agar tidak memicu reset saat service di-restart OS.
@@ -38,6 +41,8 @@ class AutoBoostService : AccessibilityService() {
             if (pkg == "android" || pkg == "com.android.systemui" || pkg == packageName) return
             val ime = Settings.Secure.getString(contentResolver, Settings.Secure.DEFAULT_INPUT_METHOD)?.substringBefore('/') ?: ""
             if (pkg == ime) return
+            // Jendela sementara di atas game (layar panggilan, dialog izin, panel Game Mode Vivo) bukan "keluar dari game"
+            if (pkg in TRANSIENT_PACKAGES) return
 
             val games = Prefs.getGames(this)
             val isAutoBoostEnabled = Prefs.isAutoBoost(this)
@@ -73,4 +78,12 @@ class AutoBoostService : AccessibilityService() {
     }
 
     override fun onInterrupt() {}
+
+    companion object {
+        private val TRANSIENT_PACKAGES = setOf(
+            "com.android.incallui", "com.google.android.dialer",
+            "com.google.android.permissioncontroller", "com.android.permissioncontroller",
+            "com.vivo.gamewatch", "com.vivo.gamecube"
+        )
+    }
 }
