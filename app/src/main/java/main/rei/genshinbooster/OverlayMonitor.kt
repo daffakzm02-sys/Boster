@@ -1,6 +1,8 @@
 package com.rei.genshinbooster
 
 import android.app.Service
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
@@ -39,6 +41,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.BufferedReader
+import java.io.File
 import java.io.InputStreamReader
 import java.util.Locale
 
@@ -66,6 +69,8 @@ class OverlayMonitor : Service() {
     private lateinit var tvInfo: TextView
     private lateinit var tileWa: Tile
     private lateinit var tileBoost: Tile
+    private lateinit var tileDiag: Tile
+    private var diagBusy = false
 
     private var isWaActive = false
     private var activeGamePkg: String? = null
@@ -257,8 +262,9 @@ class OverlayMonitor : Service() {
         // Tombol cepat
         tileWa = makeTile("💬", "WA") { toggleWa() }
         tileBoost = makeTile("⚡", "Boost ulang") { reBoost() }
+        tileDiag = makeTile("🧪", "Diagnosa FPS") { runFpsDiagnosis() }
         val tilesRow = LinearLayout(this)
-        for (t in listOf(tileWa, tileBoost)) {
+        for (t in listOf(tileWa, tileBoost, tileDiag)) {
             tilesRow.addView(t.root, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
         }
         panel.addView(tilesRow, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(8) })
@@ -491,6 +497,7 @@ class OverlayMonitor : Service() {
                 v == -2 -> "timestats?"
                 fpsHeld -> "tahan"
                 fps >= 0 -> ""
+                v == 0 -> "tak ada frame"
                 else -> "mengukur"
             }
         } else {
@@ -511,7 +518,7 @@ class OverlayMonitor : Service() {
                     prevTsFrames.clear()
                 } else {
                     fps = smoothFps(fps, SystemClock.elapsedRealtime())
-                    hint = if (fpsHeld) "tahan" else ""
+                    hint = if (fpsHeld) "tahan" else if (fps < 0) "tak ada frame" else ""
                 }
             } else if (discover) {
                 hint = if (pkgFound.isNullOrEmpty()) "tak ada app" else "layer?"
@@ -537,7 +544,9 @@ class OverlayMonitor : Service() {
             fpsHeld = true
             return lastGoodFps
         }
-        return raw
+        // Belum pernah ada angka valid: 0 di sini kemungkinan besar berarti layer game tidak terbaca,
+        // bukan game yang berhenti. Tampilkan "--" daripada angka 0 yang menyesatkan.
+        return if (raw == 0 && lastGoodFps <= 0) -1 else raw
     }
 
     /**
@@ -602,6 +611,43 @@ class OverlayMonitor : Service() {
         val span = window.last() - window.first()
         if (span <= 0L) return 0
         return Math.round((window.size - 1) * 1_000_000_000.0 / span).toInt().coerceIn(0, 240)
+    }
+
+    // ---------- Diagnosa FPS: kumpulkan data mentah lalu salin ke clipboard ----------
+
+    private fun diagCommand(fallbackPkg: String): String =
+        "echo '== ANDROID'; getprop ro.build.version.release; getprop ro.build.version.sdk; getprop ro.product.model; " +
+        "echo '== FOCUS'; F=\$(dumpsys window 2>/dev/null | grep -m1 mCurrentFocus); echo \"\$F\"; " +
+        "P=\$(echo \"\$F\" | sed -n 's/.* \\([A-Za-z0-9_.]*\\)\\/.*/\\1/p'); [ -z \"\$P\" ] && P='$fallbackPkg'; echo \"PKG=\$P\"; " +
+        "echo '== LAYERS milik PKG'; dumpsys SurfaceFlinger --list 2>/dev/null | grep -F \"\$P\" | head -n 10; " +
+        "L=\$(dumpsys SurfaceFlinger --list 2>/dev/null | grep -F \"\$P\" | grep -vi background | grep -i surfaceview | head -n 1); " +
+        "echo '== LATENCY'; echo \"LAYER=\$L\"; [ -n \"\$L\" ] && dumpsys SurfaceFlinger --latency \"\$L\" 2>&1 | head -n 12; " +
+        "echo '== TIMESTATS A'; dumpsys SurfaceFlinger --timestats -enable >/dev/null 2>&1; " +
+        "dumpsys SurfaceFlinger --timestats -dump -maxlayers 50 2>&1 | grep -E 'layerName|totalFrames|statsStart|statsEnd' | head -n 80; " +
+        "sleep 2; echo '== TIMESTATS B (2 detik kemudian)'; " +
+        "dumpsys SurfaceFlinger --timestats -dump -maxlayers 50 2>&1 | grep -E 'layerName|totalFrames' | head -n 80; echo END"
+
+    private fun runFpsDiagnosis() {
+        if (diagBusy) { toast("Masih mengambil data..."); return }
+        if (!ShizukuManager.checkPermission()) { toast("Shizuku belum terhubung."); return }
+        diagBusy = true
+        toast("Mengambil data diagnosa (sekitar 5 detik)...")
+        val fallback = (activeGamePkg ?: Prefs.selectedGame(this)).replace("'", "")
+        scope.launch {
+            val out = try {
+                ShizukuManager.runCommand(diagCommand(fallback), 25_000L)
+            } catch (e: Throwable) { "Error: ${e.message}" }
+            val text = out.take(12_000)
+            try { File(getExternalFilesDir(null), "fps_diagnosa.txt").writeText(text) } catch (e: Exception) { }
+            withContext(Dispatchers.Main) {
+                diagBusy = false
+                try {
+                    val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                    cm.setPrimaryClip(ClipData.newPlainText("diagnosa-fps", text))
+                    toast("Diagnosa disalin. Tempel ke chat.")
+                } catch (e: Exception) { toast("Gagal menyalin: ${e.message}") }
+            }
+        }
     }
 
     private fun refreshPing() {
