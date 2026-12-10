@@ -85,6 +85,10 @@ class OverlayMonitor : Service() {
     private var fpsMode = 0                       // 0 = SurfaceFlinger --latency, 1 = TimeStats (cadangan)
     private var prevTsFrames = HashMap<String, Long>()
     private var prevTsTime = 0L
+    private var lastGoodFps = -1
+    private var lastGoodTime = 0L
+    private var fpsHeld = false
+    private var pingTick = 0
 
     private val updateRunnable = object : Runnable {
         override fun run() {
@@ -381,7 +385,7 @@ class OverlayMonitor : Service() {
             "echo GPUB; cat /sys/class/kgsl/kgsl-3d0/gpubusy 2>/dev/null; "
         if (fpsMode == 1) {
             return base + "dumpsys SurfaceFlinger --timestats -enable >/dev/null 2>&1; " +
-                "echo TS; dumpsys SurfaceFlinger --timestats -dump; echo END"
+                "echo TS; dumpsys SurfaceFlinger --timestats -dump -maxlayers 50; echo END"
         }
         val cached = fpsLayer
         if (!discover) {
@@ -432,7 +436,7 @@ class OverlayMonitor : Service() {
         }
         tvFps.text = text
         tvFps.setTextColor(color)
-        tvFpsHint.text = if (fps >= 0 || hint.isEmpty()) "FPS" else "FPS · $hint"
+        tvFpsHint.text = if (hint.isEmpty()) "FPS" else "FPS · $hint"
         tvFpsMini.text = text
         tvFpsMini.setTextColor(color)
     }
@@ -477,8 +481,18 @@ class OverlayMonitor : Service() {
         } else if (fpsMode == 1) {
             // Cadangan: hitung dari selisih jumlah frame tiap layer (TimeStats SurfaceFlinger)
             val v = parseTimeStats(block("TS"))
-            fps = if (v >= 0) v else -1
-            hint = when (v) { -2 -> "timestats?"; -1 -> "mengukur"; else -> "" }
+            val now = SystemClock.elapsedRealtime()
+            fps = when {
+                v >= 0 -> smoothFps(v, now)
+                v == -1 -> smoothFps(-1, now)
+                else -> -1
+            }
+            hint = when {
+                v == -2 -> "timestats?"
+                fpsHeld -> "tahan"
+                fps >= 0 -> ""
+                else -> "mengukur"
+            }
         } else {
             val layer = block("LAYER").firstOrNull()
             val pkgFound = block("PKG").firstOrNull()
@@ -495,6 +509,9 @@ class OverlayMonitor : Service() {
                     fpsMode = 1
                     prevTsTime = 0L
                     prevTsFrames.clear()
+                } else {
+                    fps = smoothFps(fps, SystemClock.elapsedRealtime())
+                    hint = if (fpsHeld) "tahan" else ""
                 }
             } else if (discover) {
                 hint = if (pkgFound.isNullOrEmpty()) "tak ada app" else "layer?"
@@ -503,6 +520,24 @@ class OverlayMonitor : Service() {
         if (discover && fpsLayer == null && fpsMode == 0) fpsNextDiscovery = SystemClock.elapsedRealtime() + 6_000L
         lastFpsHint = hint
         return Sample(cpu, gpu, fps, hint)
+    }
+
+    /**
+     * Angka 0 atau kosong sesaat sering hanya jeda data (daftar layer berubah, statistik direset),
+     * bukan game yang benar-benar berhenti. Tahan nilai terakhir yang valid selama 7 detik.
+     */
+    private fun smoothFps(raw: Int, now: Long): Int {
+        fpsHeld = false
+        if (raw > 0) {
+            lastGoodFps = raw
+            lastGoodTime = now
+            return raw
+        }
+        if (lastGoodFps > 0 && now - lastGoodTime < 7_000L) {
+            fpsHeld = true
+            return lastGoodFps
+        }
+        return raw
     }
 
     /**
@@ -571,6 +606,8 @@ class OverlayMonitor : Service() {
 
     private fun refreshPing() {
         if (pingBusy) return
+        pingTick++
+        if (pingTick % 3 != 1) return      // cukup tiap ~6 detik
         pingBusy = true
         scope.launch {
             val p = getPing()
@@ -676,6 +713,12 @@ class OverlayMonitor : Service() {
     }
 
     private fun getPing(): String {
+        if (ShizukuManager.checkPermission()) {
+            val out = ShizukuManager.runCommand("ping -c 1 -W 1 8.8.8.8", 4_000L)
+            val m = Regex("time=([0-9.]+)\\s*ms").find(out)
+            if (m != null) return m.groupValues[1].substringBefore('.') + " ms"
+            if (!out.startsWith("Error")) return "--"      // ping jalan, tapi tidak ada balasan
+        }
         return try {
             val process = Runtime.getRuntime().exec("ping -c 1 -W 1 8.8.8.8")
             val reader = BufferedReader(InputStreamReader(process.inputStream))
