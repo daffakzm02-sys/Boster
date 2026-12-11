@@ -307,10 +307,12 @@ class OverlayMonitor : Service() {
 
     private fun toggleWa() {
         val nowActive = Prefs.getString(this, "wa_state") != "active"
-        Prefs.putString(this, "wa_state", if (nowActive) "active" else "frozen")
         updateWaButtonUI()
         toast(if (nowActive) "Menghidupkan WhatsApp..." else "Membekukan WhatsApp...")
-        scope.launch { ShizukuManager.setWhatsAppState(nowActive) }
+        scope.launch { 
+            // PERBAIKAN: Menyertakan Context
+            ShizukuManager.setWhatsAppState(this@OverlayMonitor, nowActive) 
+        }
     }
 
     private fun updateWaButtonUI() {
@@ -359,7 +361,6 @@ class OverlayMonitor : Service() {
 
     private data class Sample(val cpu: Int, val gpu: Int, val fps: Int, val hint: String)
 
-    // PERBAIKAN 1: Paksa pakai fallbackPkg terlebih dahulu agar tidak membaca FPS keyboard
     private fun usageCommand(fallbackPkg: String?, discover: Boolean): String {
         val base = "echo CPU; head -n 1 /proc/stat; " +
             "echo GPUP; cat /sys/class/kgsl/kgsl-3d0/gpu_busy_percentage 2>/dev/null; " +
@@ -463,8 +464,6 @@ class OverlayMonitor : Service() {
         } else if (fpsMode == 1) {
             val v = parseTimeStats(block("TS"))
             val now = SystemClock.elapsedRealtime()
-            
-            // PERBAIKAN 2: Jika TimeStats kosong, kembali ke SurfaceFlinger
             if (v == -2) {
                 fpsMode = 0
                 fpsNextDiscovery = now + 10_000L
@@ -492,7 +491,6 @@ class OverlayMonitor : Service() {
                 prevLastTs = 0L
             }
             
-            // Reset layer jika game berubah
             if (!activeGamePkg.isNullOrEmpty() && pkgFound != activeGamePkg) {
                 fpsLayer = null
             }
@@ -532,7 +530,6 @@ class OverlayMonitor : Service() {
         return if (raw == 0 && lastGoodFps <= 0) -1 else raw
     }
 
-    // PERBAIKAN 3: Parsing TimeStats yang case-insensitive
     private fun parseTimeStats(lines: List<String>): Int {
         val now = SystemClock.elapsedRealtime()
         val cur = HashMap<String, Long>()
