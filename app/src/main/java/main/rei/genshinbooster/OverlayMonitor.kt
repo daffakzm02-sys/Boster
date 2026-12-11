@@ -81,7 +81,7 @@ class OverlayMonitor : Service() {
     private var prevLastTs = 0L
     private var fpsNextDiscovery = 0L
     private var lastFpsHint = ""
-    private var fpsMode = 0 // 0 = TimeStats (default), 1 = SurfaceFlinger Latency
+    private var fpsMode = 2 // 0 = GfxInfo, 1 = SurfaceFlinger, 2 = TimeStats
     private var prevTsFrames = HashMap<String, Long>()
     private var prevTsTime = 0L
     private var lastGoodFps = -1
@@ -130,7 +130,6 @@ class OverlayMonitor : Service() {
     }
 
     private fun dp(v: Int) = UiKit.dp(this, v)
-
     private fun toast(msg: String) = Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
 
     private fun box(color: String, radius: Int) = GradientDrawable().apply {
@@ -357,10 +356,9 @@ class OverlayMonitor : Service() {
     }
 
     private fun shQuote(s: String) = "'" + s.replace("'", "'\\''") + "'"
-
     private data class Sample(val cpu: Int, val gpu: Int, val fps: Int, val hint: String)
 
-    // PERBAIKAN: Menggunakan TimeStats secara default karena lebih stabil untuk game BLAST
+    // PERBAIKAN: Tambahkan fallback GfxInfo ke-3
     private fun usageCommand(fallbackPkg: String?, discover: Boolean): String {
         val base = "echo CPU; head -n 1 /proc/stat; " +
             "echo GPUP; cat /sys/class/kgsl/kgsl-3d0/gpu_busy_percentage 2>/dev/null; " +
@@ -368,7 +366,10 @@ class OverlayMonitor : Service() {
             
         val fb = (fallbackPkg ?: "").replace("'", "")
         
-        // Paksa TimeStats jika mode 0, dan gunakan package game sebagai target
+        if (fpsMode == 2) {
+            return base + "echo GFXINFO; dumpsys gfxinfo $fb framestats 2>/dev/null | grep -A 50 '---PROFILEDATA---'; echo END"
+        }
+        
         if (fpsMode == 0) {
             return base + "dumpsys SurfaceFlinger --timestats -enable >/dev/null 2>&1; " +
                 "echo TS; dumpsys SurfaceFlinger --timestats -dump -maxlayers 50; echo END"
@@ -465,13 +466,36 @@ class OverlayMonitor : Service() {
         var hint = lastFpsHint
         if (!out.contains("END")) {
             hint = "lambat"
+        } else if (fpsMode == 2) {
+            // Parsing GfxInfo
+            val gfxLines = block("GFXINFO")
+            val numRegex = Regex("^\\d+,\\d+")
+            val frames = gfxLines.filter { it.matches(numRegex) }
+            
+            if (frames.size >= 2) {
+                val times = frames.mapNotNull { 
+                    val parts = it.split(",")
+                    // Kolom 12 adalah SwapBuffers atau FrameCompleted (tergantung Android)
+                    if (parts.size > 12) parts[12].toLongOrNull() else null
+                }
+                if (times.size >= 2) {
+                    val durationNs = times.last() - times.first()
+                    if (durationNs > 0) {
+                        fps = Math.round((times.size - 1) * 1_000_000_000.0 / durationNs).toInt().coerceIn(0, 240)
+                        hint = ""
+                    }
+                }
+            }
+            if (fps < 0) {
+                hint = "Unsupported" // Ganti "data?" jadi Unsupported
+                fps = -1
+            }
         } else if (fpsMode == 0) {
-            // PERBAIKAN: TimeStats akan mencari layer game
+            // TimeStats
             val v = parseTimeStats(block("TS"))
             val now = SystemClock.elapsedRealtime()
             if (v == -2) {
-                fpsMode = 1 // Jika TimeStats gagal, coba SurfaceFlinger
-                fpsNextDiscovery = now + 10_000L
+                fpsMode = 2 // Jika TimeStats kosong, coba GfxInfo
                 fps = -1
                 hint = "ulang..."
             } else {
@@ -488,6 +512,7 @@ class OverlayMonitor : Service() {
                 }
             }
         } else {
+            // SurfaceFlinger
             val layer = block("LAYER").firstOrNull()
             val pkgFound = block("PKG").firstOrNull()
             
@@ -495,10 +520,7 @@ class OverlayMonitor : Service() {
                 fpsLayer = layer
                 prevLastTs = 0L
             }
-            
-            if (!activeGamePkg.isNullOrEmpty() && pkgFound != activeGamePkg) {
-                fpsLayer = null
-            }
+            if (!activeGamePkg.isNullOrEmpty() && pkgFound != activeGamePkg) fpsLayer = null
 
             if (fpsLayer != null) {
                 fps = parseFps(block("LAT"))
@@ -535,7 +557,6 @@ class OverlayMonitor : Service() {
         return if (raw == 0 && lastGoodFps <= 0) -1 else raw
     }
 
-    // PERBAIKAN: Fokus mencari package game di dalam list layerName
     private fun parseTimeStats(lines: List<String>): Int {
         val now = SystemClock.elapsedRealtime()
         val cur = HashMap<String, Long>()
@@ -547,7 +568,6 @@ class OverlayMonitor : Service() {
             if (l.startsWith("layername")) {
                 layer = raw.substringAfter("=").trim()
             } else if (l.startsWith("totalframes") && layer != null) {
-                // Hanya pedulikan layer yang mengandung nama package game
                 if (layer.contains(targetPkg, ignoreCase = true) || targetPkg.isEmpty()) {
                     cur[layer] = raw.substringAfter("=").trim().toLongOrNull() ?: 0L
                 }
@@ -592,7 +612,6 @@ class OverlayMonitor : Service() {
         return Math.round((window.size - 1) * 1_000_000_000.0 / span).toInt().coerceIn(0, 240)
     }
 
-    // PERBAIKAN: Prioritaskan fallbackPkg (game), abaikan aplikasi kita sendiri
     private fun diagCommand(fallbackPkg: String): String =
         "echo '== ANDROID'; getprop ro.build.version.release; getprop ro.build.version.sdk; getprop ro.product.model; " +
         "P='$fallbackPkg'; " +
@@ -772,7 +791,7 @@ class OverlayMonitor : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     companion object {
-        private val MARKERS = setOf("CPU", "GPUP", "GPUB", "PKG", "LAYER", "LAT", "TS", "END")
+        private val MARKERS = setOf("CPU", "GPUP", "GPUB", "PKG", "LAYER", "LAT", "TS", "GFXINFO", "END")
     }
 
     private class RingView(context: Context, private val title: String, colorHex: String) : View(context) {
