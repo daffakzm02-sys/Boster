@@ -81,7 +81,7 @@ class OverlayMonitor : Service() {
     private var prevLastTs = 0L
     private var fpsNextDiscovery = 0L
     private var lastFpsHint = ""
-    private var fpsMode = 0
+    private var fpsMode = 0 // 0 = TimeStats (default), 1 = SurfaceFlinger Latency
     private var prevTsFrames = HashMap<String, Long>()
     private var prevTsTime = 0L
     private var lastGoodFps = -1
@@ -310,7 +310,6 @@ class OverlayMonitor : Service() {
         updateWaButtonUI()
         toast(if (nowActive) "Menghidupkan WhatsApp..." else "Membekukan WhatsApp...")
         scope.launch { 
-            // PERBAIKAN: Menyertakan Context
             ShizukuManager.setWhatsAppState(this@OverlayMonitor, nowActive) 
         }
     }
@@ -361,14 +360,20 @@ class OverlayMonitor : Service() {
 
     private data class Sample(val cpu: Int, val gpu: Int, val fps: Int, val hint: String)
 
+    // PERBAIKAN: Menggunakan TimeStats secara default karena lebih stabil untuk game BLAST
     private fun usageCommand(fallbackPkg: String?, discover: Boolean): String {
         val base = "echo CPU; head -n 1 /proc/stat; " +
             "echo GPUP; cat /sys/class/kgsl/kgsl-3d0/gpu_busy_percentage 2>/dev/null; " +
             "echo GPUB; cat /sys/class/kgsl/kgsl-3d0/gpubusy 2>/dev/null; "
-        if (fpsMode == 1) {
+            
+        val fb = (fallbackPkg ?: "").replace("'", "")
+        
+        // Paksa TimeStats jika mode 0, dan gunakan package game sebagai target
+        if (fpsMode == 0) {
             return base + "dumpsys SurfaceFlinger --timestats -enable >/dev/null 2>&1; " +
                 "echo TS; dumpsys SurfaceFlinger --timestats -dump -maxlayers 50; echo END"
         }
+        
         val cached = fpsLayer
         if (!discover) {
             return if (cached != null) {
@@ -376,7 +381,6 @@ class OverlayMonitor : Service() {
             } else base + "echo END"
         }
         
-        val fb = (fallbackPkg ?: "").replace("'", "")
         val find =
             "P='$fb'; " +
             "if [ -z \"\$P\" ]; then " +
@@ -395,7 +399,7 @@ class OverlayMonitor : Service() {
         if (usageBusy) return
         usageBusy = true
         val fallback = activeGamePkg ?: Prefs.selectedGame(this)
-        val discover = fpsMode == 0 && fpsLayer == null && SystemClock.elapsedRealtime() >= fpsNextDiscovery
+        val discover = fpsMode == 1 && fpsLayer == null && SystemClock.elapsedRealtime() >= fpsNextDiscovery
         scope.launch {
             val out = try {
                 ShizukuManager.runCommand(usageCommand(fallback, discover), if (discover) 10_000L else 4_000L)
@@ -461,11 +465,12 @@ class OverlayMonitor : Service() {
         var hint = lastFpsHint
         if (!out.contains("END")) {
             hint = "lambat"
-        } else if (fpsMode == 1) {
+        } else if (fpsMode == 0) {
+            // PERBAIKAN: TimeStats akan mencari layer game
             val v = parseTimeStats(block("TS"))
             val now = SystemClock.elapsedRealtime()
             if (v == -2) {
-                fpsMode = 0
+                fpsMode = 1 // Jika TimeStats gagal, coba SurfaceFlinger
                 fpsNextDiscovery = now + 10_000L
                 fps = -1
                 hint = "ulang..."
@@ -500,7 +505,7 @@ class OverlayMonitor : Service() {
                 if (fps < 0) {
                     hint = "data?"
                     fpsLayer = null
-                    fpsMode = 1
+                    fpsMode = 0 // Kembali ke TimeStats
                     prevTsTime = 0L
                     prevTsFrames.clear()
                 } else {
@@ -511,7 +516,7 @@ class OverlayMonitor : Service() {
                 hint = if (pkgFound.isNullOrEmpty()) "tak ada app" else "layer?"
             }
         }
-        if (discover && fpsLayer == null && fpsMode == 0) fpsNextDiscovery = SystemClock.elapsedRealtime() + 6_000L
+        if (discover && fpsLayer == null && fpsMode == 1) fpsNextDiscovery = SystemClock.elapsedRealtime() + 6_000L
         lastFpsHint = hint
         return Sample(cpu, gpu, fps, hint)
     }
@@ -530,16 +535,22 @@ class OverlayMonitor : Service() {
         return if (raw == 0 && lastGoodFps <= 0) -1 else raw
     }
 
+    // PERBAIKAN: Fokus mencari package game di dalam list layerName
     private fun parseTimeStats(lines: List<String>): Int {
         val now = SystemClock.elapsedRealtime()
         val cur = HashMap<String, Long>()
         var layer: String? = null
+        val targetPkg = activeGamePkg ?: Prefs.selectedGame(this)
+
         for (raw in lines) {
             val l = raw.trim().lowercase()
             if (l.startsWith("layername")) {
                 layer = raw.substringAfter("=").trim()
             } else if (l.startsWith("totalframes") && layer != null) {
-                cur[layer] = raw.substringAfter("=").trim().toLongOrNull() ?: 0L
+                // Hanya pedulikan layer yang mengandung nama package game
+                if (layer.contains(targetPkg, ignoreCase = true) || targetPkg.isEmpty()) {
+                    cur[layer] = raw.substringAfter("=").trim().toLongOrNull() ?: 0L
+                }
             }
         }
         if (cur.isEmpty()) return -2
@@ -581,17 +592,22 @@ class OverlayMonitor : Service() {
         return Math.round((window.size - 1) * 1_000_000_000.0 / span).toInt().coerceIn(0, 240)
     }
 
+    // PERBAIKAN: Prioritaskan fallbackPkg (game), abaikan aplikasi kita sendiri
     private fun diagCommand(fallbackPkg: String): String =
         "echo '== ANDROID'; getprop ro.build.version.release; getprop ro.build.version.sdk; getprop ro.product.model; " +
-        "echo '== FOCUS'; F=\$(dumpsys window 2>/dev/null | grep -m1 mCurrentFocus); echo \"\$F\"; " +
-        "P=\$(echo \"\$F\" | sed -n 's/.* \\([A-Za-z0-9_.]*\\)\\/.*/\\1/p'); [ -z \"\$P\" ] && P='$fallbackPkg'; echo \"PKG=\$P\"; " +
+        "P='$fallbackPkg'; " +
+        "if [ -z \"\$P\" ]; then " +
+            "F=\$(dumpsys window 2>/dev/null | grep -m1 mCurrentFocus); " +
+            "P=\$(echo \"\$F\" | sed -n 's/.* \\([A-Za-z0-9_.]*\\)\\/.*/\\1/p'); " +
+        "fi; " +
+        "echo '== PKG TARGET'; echo \"PKG=\$P\"; " +
         "echo '== LAYERS milik PKG'; dumpsys SurfaceFlinger --list 2>/dev/null | grep -F \"\$P\" | head -n 10; " +
         "L=\$(dumpsys SurfaceFlinger --list 2>/dev/null | grep -F \"\$P\" | grep -vi background | grep -i surfaceview | head -n 1); " +
         "echo '== LATENCY'; echo \"LAYER=\$L\"; [ -n \"\$L\" ] && dumpsys SurfaceFlinger --latency \"\$L\" 2>&1 | head -n 12; " +
         "echo '== TIMESTATS A'; dumpsys SurfaceFlinger --timestats -enable >/dev/null 2>&1; " +
-        "dumpsys SurfaceFlinger --timestats -dump -maxlayers 50 2>&1 | grep -E 'layerName|totalFrames|statsStart|statsEnd' | head -n 80; " +
+        "dumpsys SurfaceFlinger --timestats -dump -maxlayers 50 2>&1 | grep -E 'layerName|totalFrames' | grep -F \"\$P\" | head -n 20; " +
         "sleep 2; echo '== TIMESTATS B (2 detik kemudian)'; " +
-        "dumpsys SurfaceFlinger --timestats -dump -maxlayers 50 2>&1 | grep -E 'layerName|totalFrames' | head -n 80; echo END"
+        "dumpsys SurfaceFlinger --timestats -dump -maxlayers 50 2>&1 | grep -E 'layerName|totalFrames' | grep -F \"\$P\" | head -n 20; echo END"
 
     private fun runFpsDiagnosis() {
         if (diagBusy) { toast("Masih mengambil data..."); return }
