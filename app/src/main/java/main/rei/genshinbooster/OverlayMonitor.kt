@@ -88,7 +88,7 @@ class OverlayMonitor : Service() {
     private var lastGoodTime = 0L
     private var fpsHeld = false
     private var pingTick = 0
-    private var zeroFpsCount = 0 // Hitung berapa kali FPS 0
+    private var zeroFpsCount = 0
 
     private val updateRunnable = object : Runnable {
         override fun run() {
@@ -359,7 +359,6 @@ class OverlayMonitor : Service() {
     private fun shQuote(s: String) = "'" + s.replace("'", "'\\''") + "'"
     private data class Sample(val cpu: Int, val gpu: Int, val fps: Int, val hint: String)
 
-    // PERBAIKAN: Prioritaskan layer BLAST milik game
     private fun usageCommand(fallbackPkg: String?, discover: Boolean): String {
         val base = "echo CPU; head -n 1 /proc/stat; " +
             "echo GPUP; cat /sys/class/kgsl/kgsl-3d0/gpu_busy_percentage 2>/dev/null; " +
@@ -383,7 +382,6 @@ class OverlayMonitor : Service() {
             } else base + "echo END"
         }
         
-        // Cari (BLAST) dulu, baru SurfaceView biasa
         val find =
             "P='$fb'; " +
             "if [ -z \"\$P\" ]; then " +
@@ -481,8 +479,11 @@ class OverlayMonitor : Service() {
             if (fpsLayer != null) {
                 fps = parseFps(block("LAT"))
                 
-                // PERBAIKAN: Jika FPS 0 terus menerus, hapus cache dan cari ulang (Game restart/login)
-                if (fps == 0) {
+                if (fps > 0) {
+                    zeroFpsCount = 0
+                    fps = smoothFps(fps, SystemClock.elapsedRealtime())
+                    hint = if (fpsHeld) "tahan" else ""
+                } else if (fps == 0) {
                     zeroFpsCount++
                     if (zeroFpsCount > 3) {
                         fpsLayer = null
@@ -491,17 +492,18 @@ class OverlayMonitor : Service() {
                     } else {
                         hint = "tak ada frame"
                     }
-                } else if (fps > 0) {
-                    zeroFpsCount = 0
-                    fps = smoothFps(fps, SystemClock.elapsedRealtime())
-                    hint = if (fpsHeld) "tahan" else ""
                 } else {
-                    // Gagal baca sama sekali
-                    hint = "data?"
-                    fpsLayer = null
-                    fpsMode = 1 // Pindah ke TimeStats
-                    prevTsTime = 0L
-                    prevTsFrames.clear()
+                    zeroFpsCount++
+                    if (zeroFpsCount > 3) {
+                        hint = "data?"
+                        fpsLayer = null
+                        fpsMode = 1
+                        prevTsTime = 0L
+                        prevTsFrames.clear()
+                        zeroFpsCount = 0
+                    } else {
+                        hint = "mengukur..."
+                    }
                 }
             } else if (discover) {
                 hint = if (pkgFound.isNullOrEmpty()) "tak ada app" else "layer?"
@@ -546,7 +548,10 @@ class OverlayMonitor : Service() {
                 }
             }
             if (fps < 0) {
-                hint = "Unsupported"
+                hint = "mencari..."
+                fpsMode = 0
+                fpsLayer = null
+                fpsNextDiscovery = SystemClock.elapsedRealtime() + 3000L
                 fps = -1
             }
         }
