@@ -81,13 +81,14 @@ class OverlayMonitor : Service() {
     private var prevLastTs = 0L
     private var fpsNextDiscovery = 0L
     private var lastFpsHint = ""
-    private var fpsMode = 2 // 0 = GfxInfo, 1 = SurfaceFlinger, 2 = TimeStats
+    private var fpsMode = 0 // 0 = SurfaceFlinger, 1 = TimeStats, 2 = GfxInfo
     private var prevTsFrames = HashMap<String, Long>()
     private var prevTsTime = 0L
     private var lastGoodFps = -1
     private var lastGoodTime = 0L
     private var fpsHeld = false
     private var pingTick = 0
+    private var zeroFpsCount = 0 // Hitung berapa kali FPS 0
 
     private val updateRunnable = object : Runnable {
         override fun run() {
@@ -358,7 +359,7 @@ class OverlayMonitor : Service() {
     private fun shQuote(s: String) = "'" + s.replace("'", "'\\''") + "'"
     private data class Sample(val cpu: Int, val gpu: Int, val fps: Int, val hint: String)
 
-    // PERBAIKAN: Tambahkan fallback GfxInfo ke-3
+    // PERBAIKAN: Prioritaskan layer BLAST milik game
     private fun usageCommand(fallbackPkg: String?, discover: Boolean): String {
         val base = "echo CPU; head -n 1 /proc/stat; " +
             "echo GPUP; cat /sys/class/kgsl/kgsl-3d0/gpu_busy_percentage 2>/dev/null; " +
@@ -366,13 +367,13 @@ class OverlayMonitor : Service() {
             
         val fb = (fallbackPkg ?: "").replace("'", "")
         
-        if (fpsMode == 2) {
-            return base + "echo GFXINFO; dumpsys gfxinfo $fb framestats 2>/dev/null | grep -A 50 '---PROFILEDATA---'; echo END"
-        }
-        
-        if (fpsMode == 0) {
+        if (fpsMode == 1) {
             return base + "dumpsys SurfaceFlinger --timestats -enable >/dev/null 2>&1; " +
                 "echo TS; dumpsys SurfaceFlinger --timestats -dump -maxlayers 50; echo END"
+        }
+        
+        if (fpsMode == 2) {
+            return base + "echo GFXINFO; dumpsys gfxinfo $fb framestats 2>/dev/null | grep -A 50 '---PROFILEDATA---'; echo END"
         }
         
         val cached = fpsLayer
@@ -382,6 +383,7 @@ class OverlayMonitor : Service() {
             } else base + "echo END"
         }
         
+        // Cari (BLAST) dulu, baru SurfaceView biasa
         val find =
             "P='$fb'; " +
             "if [ -z \"\$P\" ]; then " +
@@ -389,7 +391,8 @@ class OverlayMonitor : Service() {
                 "P=\$(echo \"\$F\" | sed -n 's/.* \\([A-Za-z0-9_.]*\\)\\/.*/\\1/p'); " +
             "fi; " +
             "if [ -n \"\$P\" ]; then " +
-                "L=\$(dumpsys SurfaceFlinger --list 2>/dev/null | grep -F \"\$P\" | grep -vi background | grep -i surfaceview | head -n 1); " +
+                "L=\$(dumpsys SurfaceFlinger --list 2>/dev/null | grep -F \"\$P\" | grep -i blast | head -n 1); " +
+                "[ -z \"\$L\" ] && L=\$(dumpsys SurfaceFlinger --list 2>/dev/null | grep -F \"\$P\" | grep -vi background | grep -i surfaceview | head -n 1); " +
                 "[ -z \"\$L\" ] && L=\$(dumpsys SurfaceFlinger --list 2>/dev/null | grep -F \"\$P\" | grep -vi background | head -n 1); " +
             "fi; " +
             "echo PKG; echo \"\$P\"; echo LAYER; echo \"\$L\"; echo LAT; [ -n \"\$L\" ] && dumpsys SurfaceFlinger --latency \"\$L\"; "
@@ -400,7 +403,7 @@ class OverlayMonitor : Service() {
         if (usageBusy) return
         usageBusy = true
         val fallback = activeGamePkg ?: Prefs.selectedGame(this)
-        val discover = fpsMode == 1 && fpsLayer == null && SystemClock.elapsedRealtime() >= fpsNextDiscovery
+        val discover = fpsMode == 0 && fpsLayer == null && SystemClock.elapsedRealtime() >= fpsNextDiscovery
         scope.launch {
             val out = try {
                 ShizukuManager.runCommand(usageCommand(fallback, discover), if (discover) 10_000L else 4_000L)
@@ -464,38 +467,50 @@ class OverlayMonitor : Service() {
 
         var fps = -1
         var hint = lastFpsHint
-        if (!out.contains("END")) {
-            hint = "lambat"
-        } else if (fpsMode == 2) {
-            // Parsing GfxInfo
-            val gfxLines = block("GFXINFO")
-            val numRegex = Regex("^\\d+,\\d+")
-            val frames = gfxLines.filter { it.matches(numRegex) }
+        
+        if (fpsMode == 0) {
+            val layer = block("LAYER").firstOrNull()
+            val pkgFound = block("PKG").firstOrNull()
             
-            if (frames.size >= 2) {
-                val times = frames.mapNotNull { 
-                    val parts = it.split(",")
-                    // Kolom 12 adalah SwapBuffers atau FrameCompleted (tergantung Android)
-                    if (parts.size > 12) parts[12].toLongOrNull() else null
-                }
-                if (times.size >= 2) {
-                    val durationNs = times.last() - times.first()
-                    if (durationNs > 0) {
-                        fps = Math.round((times.size - 1) * 1_000_000_000.0 / durationNs).toInt().coerceIn(0, 240)
-                        hint = ""
+            if (!layer.isNullOrEmpty() && layer != "CACHED") {
+                fpsLayer = layer
+                prevLastTs = 0L
+            }
+            if (!activeGamePkg.isNullOrEmpty() && pkgFound != activeGamePkg) fpsLayer = null
+
+            if (fpsLayer != null) {
+                fps = parseFps(block("LAT"))
+                
+                // PERBAIKAN: Jika FPS 0 terus menerus, hapus cache dan cari ulang (Game restart/login)
+                if (fps == 0) {
+                    zeroFpsCount++
+                    if (zeroFpsCount > 3) {
+                        fpsLayer = null
+                        zeroFpsCount = 0
+                        hint = "cari ulang..."
+                    } else {
+                        hint = "tak ada frame"
                     }
+                } else if (fps > 0) {
+                    zeroFpsCount = 0
+                    fps = smoothFps(fps, SystemClock.elapsedRealtime())
+                    hint = if (fpsHeld) "tahan" else ""
+                } else {
+                    // Gagal baca sama sekali
+                    hint = "data?"
+                    fpsLayer = null
+                    fpsMode = 1 // Pindah ke TimeStats
+                    prevTsTime = 0L
+                    prevTsFrames.clear()
                 }
+            } else if (discover) {
+                hint = if (pkgFound.isNullOrEmpty()) "tak ada app" else "layer?"
             }
-            if (fps < 0) {
-                hint = "Unsupported" // Ganti "data?" jadi Unsupported
-                fps = -1
-            }
-        } else if (fpsMode == 0) {
-            // TimeStats
+        } else if (fpsMode == 1) {
             val v = parseTimeStats(block("TS"))
             val now = SystemClock.elapsedRealtime()
             if (v == -2) {
-                fpsMode = 2 // Jika TimeStats kosong, coba GfxInfo
+                fpsMode = 2 // TimeStats kosong, pindah ke GfxInfo
                 fps = -1
                 hint = "ulang..."
             } else {
@@ -512,33 +527,31 @@ class OverlayMonitor : Service() {
                 }
             }
         } else {
-            // SurfaceFlinger
-            val layer = block("LAYER").firstOrNull()
-            val pkgFound = block("PKG").firstOrNull()
+            // GfxInfo Mode
+            val gfxLines = block("GFXINFO")
+            val numRegex = Regex("^\\d+,\\d+")
+            val frames = gfxLines.filter { it.matches(numRegex) }
             
-            if (!layer.isNullOrEmpty() && layer != "CACHED") {
-                fpsLayer = layer
-                prevLastTs = 0L
-            }
-            if (!activeGamePkg.isNullOrEmpty() && pkgFound != activeGamePkg) fpsLayer = null
-
-            if (fpsLayer != null) {
-                fps = parseFps(block("LAT"))
-                if (fps < 0) {
-                    hint = "data?"
-                    fpsLayer = null
-                    fpsMode = 0 // Kembali ke TimeStats
-                    prevTsTime = 0L
-                    prevTsFrames.clear()
-                } else {
-                    fps = smoothFps(fps, SystemClock.elapsedRealtime())
-                    hint = if (fpsHeld) "tahan" else if (fps < 0) "tak ada frame" else ""
+            if (frames.size >= 2) {
+                val times = frames.mapNotNull { 
+                    val parts = it.split(",")
+                    if (parts.size > 12) parts[12].toLongOrNull() else null
                 }
-            } else if (discover) {
-                hint = if (pkgFound.isNullOrEmpty()) "tak ada app" else "layer?"
+                if (times.size >= 2) {
+                    val durationNs = times.last() - times.first()
+                    if (durationNs > 0) {
+                        fps = Math.round((times.size - 1) * 1_000_000_000.0 / durationNs).toInt().coerceIn(0, 240)
+                        hint = ""
+                    }
+                }
+            }
+            if (fps < 0) {
+                hint = "Unsupported"
+                fps = -1
             }
         }
-        if (discover && fpsLayer == null && fpsMode == 1) fpsNextDiscovery = SystemClock.elapsedRealtime() + 6_000L
+        
+        if (discover && fpsLayer == null && fpsMode == 0) fpsNextDiscovery = SystemClock.elapsedRealtime() + 6_000L
         lastFpsHint = hint
         return Sample(cpu, gpu, fps, hint)
     }
@@ -621,7 +634,8 @@ class OverlayMonitor : Service() {
         "fi; " +
         "echo '== PKG TARGET'; echo \"PKG=\$P\"; " +
         "echo '== LAYERS milik PKG'; dumpsys SurfaceFlinger --list 2>/dev/null | grep -F \"\$P\" | head -n 10; " +
-        "L=\$(dumpsys SurfaceFlinger --list 2>/dev/null | grep -F \"\$P\" | grep -vi background | grep -i surfaceview | head -n 1); " +
+        "L=\$(dumpsys SurfaceFlinger --list 2>/dev/null | grep -F \"\$P\" | grep -i blast | head -n 1); " +
+        "[ -z \"\$L\" ] && L=\$(dumpsys SurfaceFlinger --list 2>/dev/null | grep -F \"\$P\" | grep -vi background | grep -i surfaceview | head -n 1); " +
         "echo '== LATENCY'; echo \"LAYER=\$L\"; [ -n \"\$L\" ] && dumpsys SurfaceFlinger --latency \"\$L\" 2>&1 | head -n 12; " +
         "echo '== TIMESTATS A'; dumpsys SurfaceFlinger --timestats -enable >/dev/null 2>&1; " +
         "dumpsys SurfaceFlinger --timestats -dump -maxlayers 50 2>&1 | grep -E 'layerName|totalFrames' | grep -F \"\$P\" | head -n 20; " +
