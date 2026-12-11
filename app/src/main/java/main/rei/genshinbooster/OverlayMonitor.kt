@@ -244,7 +244,6 @@ class OverlayMonitor : Service() {
         tileWa = makeTile("💬", "WA") { toggleWa() }
         tileBoost = makeTile("⚡", "Boost ulang") { reBoost() }
         
-        // Hanya ada 2 tombol sekarang (WA dan Boost)
         val tilesRow = LinearLayout(this)
         for (t in listOf(tileWa, tileBoost)) {
             tilesRow.addView(t.root, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
@@ -480,14 +479,9 @@ class OverlayMonitor : Service() {
                     fps = smoothFps(fps, SystemClock.elapsedRealtime())
                     hint = if (fpsHeld) "tahan" else ""
                 } else if (fps == 0) {
-                    zeroFpsCount++
-                    if (zeroFpsCount > 3) {
-                        fpsLayer = null
-                        zeroFpsCount = 0
-                        hint = "cari ulang..."
-                    } else {
-                        hint = "tak ada frame"
-                    }
+                    // Game diam, tahan angka terakhir, jangan hapus layer
+                    fps = smoothFps(0, SystemClock.elapsedRealtime())
+                    hint = if (fpsHeld) "diam" else "tak ada frame"
                 } else {
                     zeroFpsCount++
                     if (zeroFpsCount > 3) {
@@ -520,7 +514,7 @@ class OverlayMonitor : Service() {
                 hint = when {
                     fpsHeld -> "tahan"
                     fps >= 0 -> ""
-                    v == 0 -> "tak ada frame"
+                    v == 0 -> "diam"
                     else -> "mengukur"
                 }
             }
@@ -563,7 +557,8 @@ class OverlayMonitor : Service() {
             lastGoodTime = now
             return raw
         }
-        if (lastGoodFps > 0 && now - lastGoodTime < 7_000L) {
+        // Tahan nilai terakhir selama 5 detik
+        if (lastGoodFps > 0 && now - lastGoodTime < 5_000L) {
             fpsHeld = true
             return lastGoodFps
         }
