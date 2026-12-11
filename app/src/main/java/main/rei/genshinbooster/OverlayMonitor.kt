@@ -45,11 +45,6 @@ import java.io.File
 import java.io.InputStreamReader
 import java.util.Locale
 
-/**
- * Panel monitor: FPS, cincin CPU/GPU, baterai, dan tombol cepat.
- * Dibuka dengan menggeser pegangan di tepi layar. Saat panel tertutup,
- * angka FPS kecil tetap terlihat di atas pegangan.
- */
 class OverlayMonitor : Service() {
     private lateinit var wm: WindowManager
     private var bubbleView: View? = null
@@ -82,12 +77,11 @@ class OverlayMonitor : Service() {
     private var prevCpuTotal = -1L
     private var prevCpuIdle = 0L
 
-    // Cache nama layer game di SurfaceFlinger agar tidak dicari ulang tiap pembacaan
     private var fpsLayer: String? = null
     private var prevLastTs = 0L
     private var fpsNextDiscovery = 0L
     private var lastFpsHint = ""
-    private var fpsMode = 0                       // 0 = SurfaceFlinger --latency, 1 = TimeStats (cadangan)
+    private var fpsMode = 0
     private var prevTsFrames = HashMap<String, Long>()
     private var prevTsTime = 0L
     private var lastGoodFps = -1
@@ -158,8 +152,6 @@ class OverlayMonitor : Service() {
     private fun panelWidth(): Int =
         Math.min(dp(340), (resources.displayMetrics.widthPixels * 0.92f).toInt())
 
-    // ---------- Tombol cepat (tile) ----------
-
     private class Tile(val root: LinearLayout, val icon: TextView, val label: TextView)
 
     private fun makeTile(iconText: String, labelText: String, onClick: () -> Unit): Tile {
@@ -194,13 +186,10 @@ class OverlayMonitor : Service() {
         t.label.setTextColor(if (active) Color.WHITE else Color.parseColor("#C9BFE0"))
     }
 
-    // ---------- Susunan panel ----------
-
     private fun showOverlay() {
         val root = LinearLayout(this)
         bubbleView = root
 
-        // Pegangan di tepi layar: angka FPS kecil di atas, batang geser di bawah
         handle = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
@@ -228,16 +217,14 @@ class OverlayMonitor : Service() {
             visibility = View.GONE
         }
 
-        // Header
         val header = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
         val btnSettings = label("⚙", 20f).apply { setPadding(dp(6), 0, dp(6), 0) }
         val title = label("MONITOR", 12f).apply { gravity = Gravity.CENTER; typeface = Typeface.DEFAULT_BOLD }
-        header.addView(View(this), LinearLayout.LayoutParams(dp(32), 1))   // penyeimbang agar judul tetap di tengah
+        header.addView(View(this), LinearLayout.LayoutParams(dp(32), 1))
         header.addView(title, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
         header.addView(btnSettings)
         panel.addView(header)
 
-        // Baris atas: FPS | CPU | GPU | baterai
         ringCpu = RingView(this, "CPU", "#4DE8C2")
         ringGpu = RingView(this, "GPU", "#C77DFF")
         tvFps = label("--", 28f).apply { typeface = Typeface.DEFAULT_BOLD; gravity = Gravity.CENTER }
@@ -259,7 +246,6 @@ class OverlayMonitor : Service() {
         topRow.addView(right, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
         panel.addView(topRow)
 
-        // Tombol cepat
         tileWa = makeTile("💬", "WA") { toggleWa() }
         tileBoost = makeTile("⚡", "Boost ulang") { reBoost() }
         tileDiag = makeTile("🧪", "Diagnosa FPS") { runFpsDiagnosis() }
@@ -269,7 +255,6 @@ class OverlayMonitor : Service() {
         }
         panel.addView(tilesRow, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(8) })
 
-        // Info ringkas
         tvInfo = label("--", 11f).apply {
             gravity = Gravity.CENTER
             setTextColor(Color.parseColor("#B8AED0"))
@@ -305,7 +290,6 @@ class OverlayMonitor : Service() {
         handler.post(updateRunnable)
     }
 
-    // "Geser Kanan" = panel di tepi kiri, "Geser Kiri" = panel di tepi kanan
     private fun arrangeSide(root: LinearLayout) {
         val onLeft = Prefs.getSwipeDirection(this) == "right"
         root.removeAllViews()
@@ -321,14 +305,12 @@ class OverlayMonitor : Service() {
         params?.gravity = Gravity.TOP or (if (onLeft) Gravity.START else Gravity.END)
     }
 
-    // ---------- Tombol cepat: WhatsApp dan Boost ulang ----------
-
     private fun toggleWa() {
         val nowActive = Prefs.getString(this, "wa_state") != "active"
         Prefs.putString(this, "wa_state", if (nowActive) "active" else "frozen")
         updateWaButtonUI()
         toast(if (nowActive) "Menghidupkan WhatsApp..." else "Membekukan WhatsApp...")
-        scope.launch { ShizukuManager.setWhatsAppState(this@OverlayMonitor, nowActive) }
+        scope.launch { ShizukuManager.setWhatsAppState(nowActive) }
     }
 
     private fun updateWaButtonUI() {
@@ -357,10 +339,6 @@ class OverlayMonitor : Service() {
         }
     }
 
-    /**
-     * Fitur Jangan Ganggu dan Kunci kecerahan sudah dihapus dari panel.
-     * Bagian ini hanya memulihkan sisa pengaturan jika versi lama sempat mengubahnya.
-     */
     private fun recoverLeftovers() {
         scope.launch {
             val dnd = Prefs.getString(this@OverlayMonitor, "ov_dnd_orig")
@@ -377,14 +355,11 @@ class OverlayMonitor : Service() {
         }
     }
 
-    // ---------- Data CPU / GPU / FPS / ping ----------
-
     private fun shQuote(s: String) = "'" + s.replace("'", "'\\''") + "'"
 
     private data class Sample(val cpu: Int, val gpu: Int, val fps: Int, val hint: String)
 
-    // Satu perintah shell untuk semua data agar hanya ada satu proses tiap 2 detik.
-    // Pencarian aplikasi di layar dan layar game (lebih berat) hanya dilakukan saat belum ada layer tersimpan.
+    // PERBAIKAN 1: Paksa pakai fallbackPkg terlebih dahulu agar tidak membaca FPS keyboard
     private fun usageCommand(fallbackPkg: String?, discover: Boolean): String {
         val base = "echo CPU; head -n 1 /proc/stat; " +
             "echo GPUP; cat /sys/class/kgsl/kgsl-3d0/gpu_busy_percentage 2>/dev/null; " +
@@ -399,12 +374,14 @@ class OverlayMonitor : Service() {
                 base + "echo LAYER; echo CACHED; echo LAT; dumpsys SurfaceFlinger --latency ${shQuote(cached)}; echo END"
             } else base + "echo END"
         }
+        
         val fb = (fallbackPkg ?: "").replace("'", "")
         val find =
-            // Aplikasi yang sedang di layar (bukan game yang dipilih di aplikasi), cadangan: game terpilih
-            "F=\$(dumpsys window 2>/dev/null | grep -m1 mCurrentFocus); " +
-            "P=\$(echo \"\$F\" | sed -n 's/.* \\([A-Za-z0-9_.]*\\)\\/.*/\\1/p'); " +
-            "[ -z \"\$P\" ] && P='$fb'; " +
+            "P='$fb'; " +
+            "if [ -z \"\$P\" ]; then " +
+                "F=\$(dumpsys window 2>/dev/null | grep -m1 mCurrentFocus); " +
+                "P=\$(echo \"\$F\" | sed -n 's/.* \\([A-Za-z0-9_.]*\\)\\/.*/\\1/p'); " +
+            "fi; " +
             "if [ -n \"\$P\" ]; then " +
                 "L=\$(dumpsys SurfaceFlinger --list 2>/dev/null | grep -F \"\$P\" | grep -vi background | grep -i surfaceview | head -n 1); " +
                 "[ -z \"\$L\" ] && L=\$(dumpsys SurfaceFlinger --list 2>/dev/null | grep -F \"\$P\" | grep -vi background | head -n 1); " +
@@ -447,7 +424,6 @@ class OverlayMonitor : Service() {
         tvFpsMini.setTextColor(color)
     }
 
-    // Dibaca lewat Shizuku karena /proc/stat, sensor GPU, dan SurfaceFlinger diblokir untuk aplikasi biasa
     private fun parseUsage(out: String, discover: Boolean): Sample {
         val lines = out.lines().map { it.trim() }
         fun block(marker: String): List<String> {
@@ -483,34 +459,47 @@ class OverlayMonitor : Service() {
         var fps = -1
         var hint = lastFpsHint
         if (!out.contains("END")) {
-            hint = "lambat"          // perintah terpotong batas waktu
+            hint = "lambat"
         } else if (fpsMode == 1) {
-            // Cadangan: hitung dari selisih jumlah frame tiap layer (TimeStats SurfaceFlinger)
             val v = parseTimeStats(block("TS"))
             val now = SystemClock.elapsedRealtime()
-            fps = when {
-                v >= 0 -> smoothFps(v, now)
-                v == -1 -> smoothFps(-1, now)
-                else -> -1
-            }
-            hint = when {
-                v == -2 -> "timestats?"
-                fpsHeld -> "tahan"
-                fps >= 0 -> ""
-                v == 0 -> "tak ada frame"
-                else -> "mengukur"
+            
+            // PERBAIKAN 2: Jika TimeStats kosong, kembali ke SurfaceFlinger
+            if (v == -2) {
+                fpsMode = 0
+                fpsNextDiscovery = now + 10_000L
+                fps = -1
+                hint = "ulang..."
+            } else {
+                fps = when {
+                    v >= 0 -> smoothFps(v, now)
+                    v == -1 -> smoothFps(-1, now)
+                    else -> -1
+                }
+                hint = when {
+                    fpsHeld -> "tahan"
+                    fps >= 0 -> ""
+                    v == 0 -> "tak ada frame"
+                    else -> "mengukur"
+                }
             }
         } else {
             val layer = block("LAYER").firstOrNull()
             val pkgFound = block("PKG").firstOrNull()
+            
             if (!layer.isNullOrEmpty() && layer != "CACHED") {
                 fpsLayer = layer
                 prevLastTs = 0L
             }
+            
+            // Reset layer jika game berubah
+            if (!activeGamePkg.isNullOrEmpty() && pkgFound != activeGamePkg) {
+                fpsLayer = null
+            }
+
             if (fpsLayer != null) {
                 fps = parseFps(block("LAT"))
                 if (fps < 0) {
-                    // Layer ada tapi ROM tidak memberi data frame: pindah ke cara TimeStats
                     hint = "data?"
                     fpsLayer = null
                     fpsMode = 1
@@ -529,10 +518,6 @@ class OverlayMonitor : Service() {
         return Sample(cpu, gpu, fps, hint)
     }
 
-    /**
-     * Angka 0 atau kosong sesaat sering hanya jeda data (daftar layer berubah, statistik direset),
-     * bukan game yang benar-benar berhenti. Tahan nilai terakhir yang valid selama 7 detik.
-     */
     private fun smoothFps(raw: Int, now: Long): Int {
         fpsHeld = false
         if (raw > 0) {
@@ -544,39 +529,30 @@ class OverlayMonitor : Service() {
             fpsHeld = true
             return lastGoodFps
         }
-        // Belum pernah ada angka valid: 0 di sini kemungkinan besar berarti layer game tidak terbaca,
-        // bukan game yang berhenti. Tampilkan "--" daripada angka 0 yang menyesatkan.
         return if (raw == 0 && lastGoodFps <= 0) -1 else raw
     }
 
-    /**
-     * Keluaran `dumpsys SurfaceFlinger --timestats -dump` memuat "layerName = ..." dan "totalFrames = N" tiap layer.
-     * FPS = selisih totalFrames antar dua pembacaan dibagi selisih waktu, diambil dari layer tersibuk
-     * (game). Mengembalikan -2 jika tidak ada layer sama sekali, -1 untuk pembacaan pertama.
-     */
+    // PERBAIKAN 3: Parsing TimeStats yang case-insensitive
     private fun parseTimeStats(lines: List<String>): Int {
         val now = SystemClock.elapsedRealtime()
-        val layerRe = Regex("^layerName\\s*=\\s*(.+)$")
-        val framesRe = Regex("^totalFrames\\s*=\\s*(\\d+)")
         val cur = HashMap<String, Long>()
         var layer: String? = null
         for (raw in lines) {
-            val l = raw.trim()
-            val m1 = layerRe.find(l)
-            if (m1 != null) { layer = m1.groupValues[1].trim(); continue }
-            val m2 = framesRe.find(l)
-            if (m2 != null && layer != null) {
-                cur[layer] = m2.groupValues[1].toLongOrNull() ?: continue
+            val l = raw.trim().lowercase()
+            if (l.startsWith("layername")) {
+                layer = raw.substringAfter("=").trim()
+            } else if (l.startsWith("totalframes") && layer != null) {
+                cur[layer] = raw.substringAfter("=").trim().toLongOrNull() ?: 0L
             }
         }
         if (cur.isEmpty()) return -2
 
-        val ignore = listOf(packageName, "systemui", "StatusBar", "NavigationBar", "Wallpaper", "ScreenDecor", "InputMethod")
+        val ignore = listOf(packageName, "systemui", "statusbar", "navigationbar", "wallpaper", "screendecor", "inputmethod")
         var best = -1.0
         if (prevTsTime > 0L && now > prevTsTime) {
             val dt = (now - prevTsTime) / 1000.0
             for ((name, frames) in cur) {
-                if (ignore.any { name.contains(it, ignoreCase = true) }) continue
+                if (ignore.any { name.lowercase().contains(it) }) continue
                 val before = prevTsFrames[name] ?: continue
                 if (frames >= before) best = Math.max(best, (frames - before) / dt)
             }
@@ -586,11 +562,6 @@ class OverlayMonitor : Service() {
         return if (best < 0.0) -1 else Math.round(best).toInt().coerceIn(0, 240)
     }
 
-    /**
-     * Keluaran `dumpsys SurfaceFlinger --latency`: baris pertama periode refresh, lalu hingga 127 baris
-     * "diinginkan, ditampilkan, siap" dalam nanodetik. Kolom "ditampilkan" dipakai; jika kosong, kolom lain.
-     * FPS = jumlah frame dalam 1 detik terakhir.
-     */
     private fun parseFps(lat: List<String>): Int {
         val rows = lat.drop(1).map { it.trim().split(Regex("\\s+")) }
         var ts: List<Long> = emptyList()
@@ -602,7 +573,7 @@ class OverlayMonitor : Service() {
         if (ts.size < 2) return -1
 
         val last = ts.max()
-        val stale = last == prevLastTs      // tidak ada frame baru sejak pembacaan lalu
+        val stale = last == prevLastTs
         prevLastTs = last
         if (stale) return 0
 
@@ -612,8 +583,6 @@ class OverlayMonitor : Service() {
         if (span <= 0L) return 0
         return Math.round((window.size - 1) * 1_000_000_000.0 / span).toInt().coerceIn(0, 240)
     }
-
-    // ---------- Diagnosa FPS: kumpulkan data mentah lalu salin ke clipboard ----------
 
     private fun diagCommand(fallbackPkg: String): String =
         "echo '== ANDROID'; getprop ro.build.version.release; getprop ro.build.version.sdk; getprop ro.product.model; " +
@@ -653,7 +622,7 @@ class OverlayMonitor : Service() {
     private fun refreshPing() {
         if (pingBusy) return
         pingTick++
-        if (pingTick % 3 != 1) return      // cukup tiap ~6 detik
+        if (pingTick % 3 != 1) return
         pingBusy = true
         scope.launch {
             val p = getPing()
@@ -670,8 +639,6 @@ class OverlayMonitor : Service() {
         else String.format(Locale.US, "%02d:%02d", m, sec)
     }
 
-    // ---------- Geser buka/tutup ----------
-
     private fun setupSwipe(target: View, opening: Boolean) {
         var startX = 0f
         var startY = 0f
@@ -687,7 +654,6 @@ class OverlayMonitor : Service() {
                     startWindowY = params?.y ?: 0
                 }
                 MotionEvent.ACTION_MOVE -> {
-                    // Geser vertikal pada pegangan = pindah posisi
                     if (opening && Math.abs(dy) > dp(10) && Math.abs(dy) > Math.abs(dx)) {
                         params?.let { p ->
                             p.y = startWindowY + dy.toInt()
@@ -763,7 +729,7 @@ class OverlayMonitor : Service() {
             val out = ShizukuManager.runCommand("ping -c 1 -W 1 8.8.8.8", 4_000L)
             val m = Regex("time=([0-9.]+)\\s*ms").find(out)
             if (m != null) return m.groupValues[1].substringBefore('.') + " ms"
-            if (!out.startsWith("Error")) return "--"      // ping jalan, tapi tidak ada balasan
+            if (!out.startsWith("Error")) return "--"
         }
         return try {
             val process = Runtime.getRuntime().exec("ping -c 1 -W 1 8.8.8.8")
@@ -796,7 +762,6 @@ class OverlayMonitor : Service() {
         private val MARKERS = setOf("CPU", "GPUP", "GPUB", "PKG", "LAYER", "LAT", "TS", "END")
     }
 
-    /** Cincin persentase. percent < 0 berarti belum ada data ("--"). */
     private class RingView(context: Context, private val title: String, colorHex: String) : View(context) {
         var percent = -1
             set(value) {

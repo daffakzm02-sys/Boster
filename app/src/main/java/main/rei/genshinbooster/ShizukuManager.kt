@@ -50,7 +50,6 @@ object ShizukuManager {
         Prefs.putString(ctx, "orig_saved", "1")
     }
 
-    // Gagal di level Shizuku (izin/binder hilang atau waktu habis)
     private fun transportFailed(out: String) = !checkPermission() || out.contains("Error: perintah melewati batas waktu")
 
     fun restoreOriginals(ctx: Context): Boolean {
@@ -65,13 +64,11 @@ object ShizukuManager {
         val out = runCommand(cmds.toString())
         val settingsOk = !transportFailed(out) && !out.contains("Error") && !out.contains("Exception") && !out.contains("Permission denied")
 
-        // WhatsApp hanya dipulihkan jika pernah diubah lewat tombol overlay
         if (Prefs.getString(ctx, "wa_touched") == "1") {
             val waOut = runCommand("cmd appops set com.whatsapp RUN_IN_BACKGROUND default\ncmd appops set com.whatsapp RUN_ANY_IN_BACKGROUND default\nam set-standby-bucket com.whatsapp working_set\ncmd deviceidle whitelist -com.whatsapp")
             if (!transportFailed(waOut)) Prefs.putString(ctx, "wa_touched", "0")
         }
 
-        // Selalu dijalankan, tidak bergantung pada hasil perintah di atas
         val bloatOk = unfreezeBloatware(ctx)
         restoreThermal()
 
@@ -158,7 +155,6 @@ object ShizukuManager {
     fun freezeBloatware(ctx: Context) {
         val enabled = lines(runCommand("pm list packages -e")).filter { it.startsWith("package:") }.map { it.removePrefix("package:") }.toSet()
         val cmds = StringBuilder()
-        
         val oldStr = Prefs.getString(ctx, "last_disabled_bloatware") ?: ""
         val disabledList = oldStr.split(",").filter { it.isNotEmpty() }.toMutableSet()
 
