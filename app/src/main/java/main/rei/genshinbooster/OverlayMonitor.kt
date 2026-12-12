@@ -41,6 +41,7 @@ import kotlinx.coroutines.withContext
 import java.io.BufferedReader
 import java.io.InputStreamReader
 import java.util.Locale
+import java.util.concurrent.TimeUnit
 
 class OverlayMonitor : Service() {
     private lateinit var wm: WindowManager
@@ -62,40 +63,62 @@ class OverlayMonitor : Service() {
     private lateinit var tileWa: Tile
     private lateinit var tileBoost: Tile
 
-    private var isWaActive = false
-    private var activeGamePkg: String? = null
+    @Volatile private var activeGamePkg: String? = null
+    @Volatile private var lastActiveGamePkg: String? = null
+
     private val sessionStart = SystemClock.elapsedRealtime()
     private var boostBusy = false
-    private var usageBusy = false
+    @Volatile private var usageBusy = false
+    @Volatile private var hwBusy = false
     private var pingBusy = false
-    private var lastPing = "--"
-    private var prevCpuTotal = -1L
-    private var prevCpuIdle = 0L
+    @Volatile private var lastPing = "--"
 
-    private var fpsLayer: String? = null
-    private var prevLastTs = 0L
-    private var fpsNextDiscovery = 0L
-    private var lastFpsHint = ""
-    private var fpsMode = 0 // 0 = SurfaceFlinger, 1 = TimeStats, 2 = GfxInfo
+    @Volatile private var prevCpuTotal = -1L
+    @Volatile private var prevCpuIdle = 0L
+
+    @Volatile private var fpsLayer: String? = null
+    @Volatile private var fpsMode = 0 // 0 = SurfaceFlinger, 1 = TimeStats
+    @Volatile private var rediscovered = false
+    @Volatile private var discoverFailCount = 0
+
+    @Volatile private var prevLastTs = 0L
+    @Volatile private var fpsNextDiscovery = 0L
+    @Volatile private var lastFpsHint = ""
+
     private var prevTsFrames = HashMap<String, Long>()
-    private var prevTsTime = 0L
-    private var lastGoodFps = -1
-    private var lastGoodTime = 0L
-    private var fpsHeld = false
+    @Volatile private var prevTsTime = 0L
+    @Volatile private var tsFailCount = 0
+
+    @Volatile private var lastGoodFps = -1
+    @Volatile private var lastGoodTime = 0L
+    @Volatile private var fpsHeld = false
     private var pingTick = 0
-    private var zeroFpsCount = 0
+    @Volatile private var zeroFpsCount = 0
 
     private val updateRunnable = object : Runnable {
         override fun run() {
-            val cpuTemp = HardwareMonitor.getCpuTemperature()
-            val batTemp = HardwareMonitor.getBatteryTemperature(this@OverlayMonitor)
-            val ram = HardwareMonitor.getAvailableRamMB(this@OverlayMonitor)
-            val battery = (getSystemService(Context.BATTERY_SERVICE) as BatteryManager)
-                .getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
+            if (!hwBusy) {
+                hwBusy = true
+                scope.launch {
+                    try {
+                        val cpuTemp = HardwareMonitor.getCpuTemperature()
+                        val batTemp = HardwareMonitor.getBatteryTemperature(this@OverlayMonitor)
+                        val ram = HardwareMonitor.getAvailableRamMB(this@OverlayMonitor)
+                        val battery = (getSystemService(Context.BATTERY_SERVICE) as BatteryManager)
+                            .getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
 
-            tvBattery.text = "$battery%"
-            val cpuTxt = if (cpuTemp > 0f) "CPU ${cpuTemp.toInt()}°C · " else ""
-            tvInfo.text = "⏱ ${formatDuration(SystemClock.elapsedRealtime() - sessionStart)} · $cpuTxt🔋 ${batTemp.toInt()}°C · 🧠 ${ram} MB · 📶 $lastPing"
+                        withContext(Dispatchers.Main) {
+                            tvBattery.text = "$battery%"
+                            val cpuTxt = if (cpuTemp > 0f) "CPU ${cpuTemp.toInt()}°C · " else ""
+                            tvInfo.text = "⏱ ${formatDuration(SystemClock.elapsedRealtime() - sessionStart)} · $cpuTxt🔋 ${batTemp.toInt()}°C · 🧠 ${ram} MB · 📶 $lastPing"
+                        }
+                    } catch (e: Throwable) {
+                    } finally {
+                        hwBusy = false
+                    }
+                }
+            }
+
             refreshUsage()
             refreshPing()
 
@@ -109,7 +132,10 @@ class OverlayMonitor : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        activeGamePkg = intent?.getStringExtra("GAME_PKG")
+        val pkgIntent = intent?.getStringExtra("GAME_PKG")
+        if (pkgIntent != null) {
+            activeGamePkg = pkgIntent
+        }
 
         val n = Notif.status(this, "Monitor Aktif", "Panel monitor berjalan")
         ServiceCompat.startForeground(this, Notif.ID_OVERLAY, n, if (Build.VERSION.SDK_INT >= 34) ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE else 0)
@@ -118,9 +144,18 @@ class OverlayMonitor : Service() {
             stopSelf()
             return START_NOT_STICKY
         }
+
         if (bubbleView == null) {
+            if (pkgIntent == null) {
+                activeGamePkg = null
+            }
+
             showOverlay()
-            recoverLeftovers()
+
+            // Pastikan Prefs.isBoosted() ada dan di-set/dihapus oleh BoostEngine
+            if (pkgIntent == null && !Prefs.isBoosted(this)) {
+                recoverLeftovers()
+            }
         }
         return START_NOT_STICKY
     }
@@ -243,7 +278,7 @@ class OverlayMonitor : Service() {
 
         tileWa = makeTile("💬", "WA") { toggleWa() }
         tileBoost = makeTile("⚡", "Boost ulang") { reBoost() }
-        
+
         val tilesRow = LinearLayout(this)
         for (t in listOf(tileWa, tileBoost)) {
             tilesRow.addView(t.root, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
@@ -302,18 +337,27 @@ class OverlayMonitor : Service() {
 
     private fun toggleWa() {
         val nowActive = Prefs.getString(this, "wa_state") != "active"
-        updateWaButtonUI()
         toast(if (nowActive) "Menghidupkan WhatsApp..." else "Membekukan WhatsApp...")
-        scope.launch { 
-            ShizukuManager.setWhatsAppState(this@OverlayMonitor, nowActive) 
+        scope.launch {
+            try {
+                ShizukuManager.setWhatsAppState(this@OverlayMonitor, nowActive)
+                withContext(Dispatchers.Main) { updateWaButtonUI() }
+            } catch (e: Throwable) {
+                withContext(Dispatchers.Main) {
+                    try {
+                        updateWaButtonUI()
+                        toast("Gagal: ${e.message ?: "error"}")
+                    } catch (_: Throwable) {}
+                }
+            }
         }
     }
 
     private fun updateWaButtonUI() {
         when (Prefs.getString(this, "wa_state")) {
-            "active" -> { isWaActive = true; tileWa.label.text = "WA aktif"; setTileActive(tileWa, true, "#25D366") }
-            "frozen" -> { isWaActive = false; tileWa.label.text = "WA beku"; setTileActive(tileWa, false) }
-            else -> { isWaActive = false; tileWa.label.text = "WA normal"; setTileActive(tileWa, false) }
+            "active" -> { tileWa.label.text = "WA aktif"; setTileActive(tileWa, true, "#25D366") }
+            "frozen" -> { tileWa.label.text = "WA beku"; setTileActive(tileWa, false) }
+            else -> { tileWa.label.text = "WA normal"; setTileActive(tileWa, false) }
         }
     }
 
@@ -329,54 +373,57 @@ class OverlayMonitor : Service() {
             } catch (e: Throwable) { "Gagal: ${e.message}" }
             withContext(Dispatchers.Main) {
                 boostBusy = false
-                updateWaButtonUI()
-                toast(msg)
+                try {
+                    updateWaButtonUI()
+                    toast(msg)
+                } catch (_: Throwable) {}
             }
         }
     }
 
     private fun recoverLeftovers() {
         scope.launch {
-            val dnd = Prefs.getString(this@OverlayMonitor, "ov_dnd_orig")
-            if (!dnd.isNullOrEmpty()) {
-                val mode = when (dnd) { "1" -> "priority"; "2" -> "none"; "3" -> "alarms"; else -> "off" }
-                ShizukuManager.runCommand("cmd notification set_dnd $mode", 8_000L)
-                Prefs.putString(this@OverlayMonitor, "ov_dnd_orig", "")
+            try {
+                val dnd = Prefs.getString(this@OverlayMonitor, "ov_dnd_orig")
+                if (!dnd.isNullOrEmpty()) {
+                    val mode = when (dnd) { "1" -> "priority"; "2" -> "none"; "3" -> "alarms"; else -> "off" }
+                    ShizukuManager.runCommand("cmd notification set_dnd $mode", 8_000L)
+                    Prefs.putString(this@OverlayMonitor, "ov_dnd_orig", "")
+                }
+                val bri = Prefs.getString(this@OverlayMonitor, "ov_bri_orig")
+                if (bri == "0" || bri == "1") {
+                    ShizukuManager.runCommand("settings put system screen_brightness_mode $bri", 8_000L)
+                }
+                if (!bri.isNullOrEmpty()) Prefs.putString(this@OverlayMonitor, "ov_bri_orig", "")
+            } catch (e: Throwable) {
             }
-            val bri = Prefs.getString(this@OverlayMonitor, "ov_bri_orig")
-            if (bri == "0" || bri == "1") {
-                ShizukuManager.runCommand("settings put system screen_brightness_mode $bri", 8_000L)
-            }
-            if (!bri.isNullOrEmpty()) Prefs.putString(this@OverlayMonitor, "ov_bri_orig", "")
         }
     }
 
     private fun shQuote(s: String) = "'" + s.replace("'", "'\\''") + "'"
     private data class Sample(val cpu: Int, val gpu: Int, val fps: Int, val hint: String)
 
-    private fun usageCommand(fallbackPkg: String?, discover: Boolean): String {
+    private fun usageCommand(fallbackPkg: String?, mode: Int, discover: Boolean): String {
         val base = "echo CPU; head -n 1 /proc/stat; " +
             "echo GPUP; cat /sys/class/kgsl/kgsl-3d0/gpu_busy_percentage 2>/dev/null; " +
-            "echo GPUB; cat /sys/class/kgsl/kgsl-3d0/gpubusy 2>/dev/null; "
-            
+            "echo GPUB; cat /sys/class/kgsl/kgsl-3d0/gpubusy 2>/dev/null; " +
+            "echo GPUM; cat /sys/class/misc/mali0/device/utilisation 2>/dev/null; " +
+            "echo GPUM2; cat /sys/kernel/debug/mali0/gpu_utilization 2>/dev/null; "
+
         val fb = (fallbackPkg ?: "").replace("'", "")
-        
-        if (fpsMode == 1) {
+
+        if (mode == 1) {
             return base + "dumpsys SurfaceFlinger --timestats -enable >/dev/null 2>&1; " +
                 "echo TS; dumpsys SurfaceFlinger --timestats -dump -maxlayers 50; echo END"
         }
-        
-        if (fpsMode == 2) {
-            return base + "echo GFXINFO; dumpsys gfxinfo $fb framestats 2>/dev/null | grep -A 50 '---PROFILEDATA---'; echo END"
-        }
-        
+
         val cached = fpsLayer
         if (!discover) {
             return if (cached != null) {
                 base + "echo LAYER; echo CACHED; echo LAT; dumpsys SurfaceFlinger --latency ${shQuote(cached)}; echo END"
             } else base + "echo END"
         }
-        
+
         val find =
             "P='$fb'; " +
             "if [ -z \"\$P\" ]; then " +
@@ -384,7 +431,8 @@ class OverlayMonitor : Service() {
                 "P=\$(echo \"\$F\" | sed -n 's/.* \\([A-Za-z0-9_.]*\\)\\/.*/\\1/p'); " +
             "fi; " +
             "if [ -n \"\$P\" ]; then " +
-                "L=\$(dumpsys SurfaceFlinger --list 2>/dev/null | grep -F \"\$P\" | grep -i blast | head -n 1); " +
+                "L=\$(dumpsys SurfaceFlinger --list 2>/dev/null | grep -F \"\$P\" | grep -i surfaceview | grep -i blast | head -n 1); " +
+                "[ -z \"\$L\" ] && L=\$(dumpsys SurfaceFlinger --list 2>/dev/null | grep -F \"\$P\" | grep -i blast | head -n 1); " +
                 "[ -z \"\$L\" ] && L=\$(dumpsys SurfaceFlinger --list 2>/dev/null | grep -F \"\$P\" | grep -vi background | grep -i surfaceview | head -n 1); " +
                 "[ -z \"\$L\" ] && L=\$(dumpsys SurfaceFlinger --list 2>/dev/null | grep -F \"\$P\" | grep -vi background | head -n 1); " +
             "fi; " +
@@ -395,17 +443,43 @@ class OverlayMonitor : Service() {
     private fun refreshUsage() {
         if (usageBusy) return
         usageBusy = true
+
         val fallback = activeGamePkg ?: Prefs.selectedGame(this)
-        val discover = fpsMode == 0 && fpsLayer == null && SystemClock.elapsedRealtime() >= fpsNextDiscovery
+
+        if (fallback != lastActiveGamePkg) {
+            fpsLayer = null
+            fpsMode = 0
+            tsFailCount = 0
+            lastActiveGamePkg = fallback
+
+            lastGoodFps = -1
+            lastGoodTime = 0L
+            fpsHeld = false
+            fpsNextDiscovery = 0L
+            zeroFpsCount = 0
+            prevLastTs = 0L
+            rediscovered = false
+            discoverFailCount = 0
+        }
+
+        val currentMode = fpsMode
+        val discover = currentMode == 0 && fpsLayer == null && SystemClock.elapsedRealtime() >= fpsNextDiscovery
+
         scope.launch {
-            val out = try {
-                ShizukuManager.runCommand(usageCommand(fallback, discover), if (discover) 10_000L else 4_000L)
-            } catch (e: Throwable) { "" }
-            val sample = if (out.startsWith("Error")) Sample(-1, -1, -1, "Shizuku?") else parseUsage(out, discover)
-            withContext(Dispatchers.Main) {
-                ringCpu.percent = sample.cpu
-                ringGpu.percent = sample.gpu
-                showFps(sample.fps, sample.hint)
+            try {
+                val out = try {
+                    ShizukuManager.runCommand(usageCommand(fallback, currentMode, discover), if (discover) 10_000L else 4_000L)
+                } catch (e: Throwable) { "" }
+
+                val sample = if (out.startsWith("Error")) Sample(-1, -1, -1, "Shizuku?") else parseUsage(out, currentMode, discover, fallback)
+
+                withContext(Dispatchers.Main) {
+                    ringCpu.percent = sample.cpu
+                    ringGpu.percent = sample.gpu
+                    showFps(sample.fps, sample.hint)
+                }
+            } catch (e: Throwable) {
+            } finally {
                 usageBusy = false
             }
         }
@@ -426,7 +500,7 @@ class OverlayMonitor : Service() {
         tvFpsMini.setTextColor(color)
     }
 
-    private fun parseUsage(out: String, discover: Boolean): Sample {
+    private fun parseUsage(out: String, mode: Int, discover: Boolean, targetPkg: String): Sample {
         val lines = out.lines().map { it.trim() }
         fun block(marker: String): List<String> {
             val i = lines.indexOf(marker)
@@ -453,56 +527,100 @@ class OverlayMonitor : Service() {
         var gpu = -1
         val direct = block("GPUP").firstOrNull()?.let { Regex("(\\d+)").find(it)?.groupValues?.get(1)?.toIntOrNull() }
         if (direct != null && direct in 0..100) gpu = direct
+
         if (gpu < 0) {
             val nums = block("GPUB").firstOrNull()?.split(Regex("\\s+"))?.mapNotNull { it.toLongOrNull() } ?: emptyList()
             if (nums.size >= 2 && nums[1] > 0) gpu = (nums[0] * 100 / nums[1]).toInt().coerceIn(0, 100)
         }
+        if (gpu < 0) {
+            var maliPct = block("GPUM").firstOrNull()?.let { Regex("(\\d+)").find(it)?.groupValues?.get(1)?.toIntOrNull() }
+            if (maliPct != null) {
+                if (maliPct > 100 && maliPct <= 255) maliPct = maliPct * 100 / 255
+                if (maliPct in 0..100) gpu = maliPct
+            }
+        }
+        if (gpu < 0) {
+            var maliPct2 = block("GPUM2").firstOrNull()?.let { Regex("(\\d+)").find(it)?.groupValues?.get(1)?.toIntOrNull() }
+            if (maliPct2 != null) {
+                if (maliPct2 > 100 && maliPct2 <= 255) maliPct2 = maliPct2 * 100 / 255
+                if (maliPct2 in 0..100) gpu = maliPct2
+            }
+        }
 
         var fps = -1
         var hint = lastFpsHint
-        
-        if (fpsMode == 0) {
+
+        if (mode == 0) {
             val layer = block("LAYER").firstOrNull()
             val pkgFound = block("PKG").firstOrNull()
-            
+
             if (!layer.isNullOrEmpty() && layer != "CACHED") {
                 fpsLayer = layer
                 prevLastTs = 0L
+                discoverFailCount = 0
             }
-            if (!activeGamePkg.isNullOrEmpty() && pkgFound != activeGamePkg) fpsLayer = null
+
+            // Pakai game terpilih (bukan hanya activeGamePkg) agar layer salah tetap terkoreksi
+            if (targetPkg.isNotEmpty() && !pkgFound.isNullOrEmpty() && pkgFound != targetPkg) {
+                fpsLayer = null
+            }
 
             if (fpsLayer != null) {
                 fps = parseFps(block("LAT"))
-                
+
                 if (fps > 0) {
                     zeroFpsCount = 0
+                    rediscovered = false
+                    discoverFailCount = 0
                     fps = smoothFps(fps, SystemClock.elapsedRealtime())
                     hint = if (fpsHeld) "tahan" else ""
                 } else if (fps == 0) {
-                    // Game diam, tahan angka terakhir, jangan hapus layer
                     fps = smoothFps(0, SystemClock.elapsedRealtime())
                     hint = if (fpsHeld) "diam" else "tak ada frame"
                 } else {
                     zeroFpsCount++
                     if (zeroFpsCount > 3) {
-                        hint = "data?"
-                        fpsLayer = null
-                        fpsMode = 1
-                        prevTsTime = 0L
-                        prevTsFrames.clear()
-                        zeroFpsCount = 0
+                        if (!rediscovered) {
+                            hint = "cari ulang..."
+                            fpsLayer = null
+                            fpsNextDiscovery = 0L
+                            zeroFpsCount = 0
+                            rediscovered = true
+                        } else {
+                            hint = "time stats..."
+                            fpsLayer = null
+                            fpsMode = 1
+                            prevTsTime = 0L
+                            prevTsFrames.clear()
+                            tsFailCount = 0
+                            zeroFpsCount = 0
+                            rediscovered = false
+                        }
                     } else {
                         hint = "mengukur..."
                     }
                 }
             } else if (discover) {
-                hint = if (pkgFound.isNullOrEmpty()) "tak ada app" else "layer?"
+                discoverFailCount++
+                if (discoverFailCount > 3) {
+                    fpsMode = 1
+                    fpsLayer = null
+                    prevTsTime = 0L
+                    prevTsFrames.clear()
+                    tsFailCount = 0
+                    discoverFailCount = 0
+                    hint = "time stats..."
+                } else {
+                    hint = if (pkgFound.isNullOrEmpty()) "tak ada app" else "layer?"
+                }
             }
-        } else if (fpsMode == 1) {
-            val v = parseTimeStats(block("TS"))
+        } else {
+            val v = parseTimeStats(block("TS"), targetPkg)
             val now = SystemClock.elapsedRealtime()
             if (v == -2) {
-                fpsMode = 2
+                fpsMode = 0
+                fpsLayer = null
+                fpsNextDiscovery = now + 5000L
                 fps = -1
                 hint = "ulang..."
             } else {
@@ -517,34 +635,23 @@ class OverlayMonitor : Service() {
                     v == 0 -> "diam"
                     else -> "mengukur"
                 }
-            }
-        } else {
-            val gfxLines = block("GFXINFO")
-            val numRegex = Regex("^\\d+,\\d+")
-            val frames = gfxLines.filter { it.matches(numRegex) }
-            
-            if (frames.size >= 2) {
-                val times = frames.mapNotNull { 
-                    val parts = it.split(",")
-                    if (parts.size > 12) parts[12].toLongOrNull() else null
-                }
-                if (times.size >= 2) {
-                    val durationNs = times.last() - times.first()
-                    if (durationNs > 0) {
-                        fps = Math.round((times.size - 1) * 1_000_000_000.0 / durationNs).toInt().coerceIn(0, 240)
-                        hint = ""
+
+                if (v < 0) {
+                    tsFailCount++
+                    if (tsFailCount > 3) {
+                        fpsMode = 0
+                        fpsLayer = null
+                        fpsNextDiscovery = now + 5000L
+                        tsFailCount = 0
+                        hint = "kembali..."
+                        fps = -1
                     }
+                } else {
+                    tsFailCount = 0
                 }
-            }
-            if (fps < 0) {
-                hint = "mencari..."
-                fpsMode = 0
-                fpsLayer = null
-                fpsNextDiscovery = SystemClock.elapsedRealtime() + 3000L
-                fps = -1
             }
         }
-        
+
         if (discover && fpsLayer == null && fpsMode == 0) fpsNextDiscovery = SystemClock.elapsedRealtime() + 6_000L
         lastFpsHint = hint
         return Sample(cpu, gpu, fps, hint)
@@ -557,7 +664,6 @@ class OverlayMonitor : Service() {
             lastGoodTime = now
             return raw
         }
-        // Tahan nilai terakhir selama 5 detik
         if (lastGoodFps > 0 && now - lastGoodTime < 5_000L) {
             fpsHeld = true
             return lastGoodFps
@@ -565,18 +671,17 @@ class OverlayMonitor : Service() {
         return if (raw == 0 && lastGoodFps <= 0) -1 else raw
     }
 
-    private fun parseTimeStats(lines: List<String>): Int {
+    private fun parseTimeStats(lines: List<String>, targetPkg: String): Int {
         val now = SystemClock.elapsedRealtime()
         val cur = HashMap<String, Long>()
         var layer: String? = null
-        val targetPkg = activeGamePkg ?: Prefs.selectedGame(this)
 
         for (raw in lines) {
             val l = raw.trim().lowercase()
             if (l.startsWith("layername")) {
                 layer = raw.substringAfter("=").trim()
             } else if (l.startsWith("totalframes") && layer != null) {
-                if (layer.contains(targetPkg, ignoreCase = true) || targetPkg.isEmpty()) {
+                if (targetPkg.isEmpty() || layer.contains(targetPkg, ignoreCase = true)) {
                     cur[layer] = raw.substringAfter("=").trim().toLongOrNull() ?: 0L
                 }
             }
@@ -608,7 +713,7 @@ class OverlayMonitor : Service() {
         }
         if (ts.size < 2) return -1
 
-        val last = ts.max()
+        val last = ts.maxOrNull() ?: return -1
         val stale = last == prevLastTs
         prevLastTs = last
         if (stale) return 0
@@ -626,8 +731,13 @@ class OverlayMonitor : Service() {
         if (pingTick % 3 != 1) return
         pingBusy = true
         scope.launch {
-            val p = getPing()
-            withContext(Dispatchers.Main) { lastPing = p; pingBusy = false }
+            try {
+                val p = getPing()
+                withContext(Dispatchers.Main) { lastPing = p }
+            } catch (e: Throwable) {
+            } finally {
+                pingBusy = false
+            }
         }
     }
 
@@ -667,6 +777,7 @@ class OverlayMonitor : Service() {
                     val wanted = if (opening) inward > dp(24) else inward < -dp(40)
                     if (wanted && Math.abs(dx) > Math.abs(dy)) setExpanded(opening)
                 }
+                MotionEvent.ACTION_CANCEL -> { }
             }
             true
         }
@@ -700,13 +811,17 @@ class OverlayMonitor : Service() {
             softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
         }
 
-        view.findViewById<Button>(R.id.btnCancel).setOnClickListener {
-            wm.removeView(settingsView)
+        fun closeSettings() {
+            if (settingsView == null) return
+            try { wm.removeView(view) } catch (_: Throwable) {}
             settingsView = null
         }
 
+        view.findViewById<Button>(R.id.btnCancel).setOnClickListener { closeSettings() }
+
         view.findViewById<Button>(R.id.btnSave).setOnClickListener {
-            val opacity = etOpacity.text.toString().toFloatOrNull()?.coerceIn(0.2f, 1.0f) ?: 0.8f
+            val rawOpacity = etOpacity.text.toString().replace(',', '.')
+            val opacity = rawOpacity.toFloatOrNull()?.coerceIn(0.2f, 1.0f) ?: 0.8f
             Prefs.setBubbleOpacity(this, opacity)
             bubbleView?.alpha = opacity
 
@@ -718,11 +833,10 @@ class OverlayMonitor : Service() {
                 this.params?.let { p -> wm.updateViewLayout(bv, p) }
             }
 
-            wm.removeView(settingsView)
-            settingsView = null
+            closeSettings()
         }
 
-        wm.addView(settingsView, params)
+        wm.addView(view, params)
     }
 
     private fun getPing(): String {
@@ -732,19 +846,29 @@ class OverlayMonitor : Service() {
             if (m != null) return m.groupValues[1].substringBefore('.') + " ms"
             if (!out.startsWith("Error")) return "--"
         }
+
+        var process: Process? = null
         return try {
-            val process = Runtime.getRuntime().exec("ping -c 1 -W 1 8.8.8.8")
+            process = Runtime.getRuntime().exec("ping -c 1 -W 1 8.8.8.8")
+            if (!process.waitFor(3, TimeUnit.SECONDS)) {
+                return "--"
+            }
             val reader = BufferedReader(InputStreamReader(process.inputStream))
             var line: String?
             var pingTime = "--"
             while (reader.readLine().also { line = it } != null) {
                 if (line!!.contains("time=")) {
-                    pingTime = line!!.substringAfter("time=").substringBefore(" ms") + " ms"
+                    val t = line!!.substringAfter("time=").substringBefore(" ms")
+                    pingTime = t.substringBefore('.') + " ms"
                     break
                 }
             }
             pingTime
-        } catch (e: Exception) { "--" }
+        } catch (e: Exception) {
+            "--"
+        } finally {
+            try { process?.destroy() } catch (_: Exception) {}
+        }
     }
 
     override fun onDestroy() {
@@ -760,7 +884,7 @@ class OverlayMonitor : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     companion object {
-        private val MARKERS = setOf("CPU", "GPUP", "GPUB", "PKG", "LAYER", "LAT", "TS", "GFXINFO", "END")
+        private val MARKERS = setOf("CPU", "GPUP", "GPUB", "GPUM", "GPUM2", "PKG", "LAYER", "LAT", "TS", "END")
     }
 
     private class RingView(context: Context, private val title: String, colorHex: String) : View(context) {
@@ -770,6 +894,7 @@ class OverlayMonitor : Service() {
                 invalidate()
             }
         private val ringColor = Color.parseColor(colorHex)
+        private val bgColor = Color.parseColor("#33FFFFFF")
         private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
         private val oval = RectF()
 
@@ -779,7 +904,7 @@ class OverlayMonitor : Service() {
             paint.style = Paint.Style.STROKE
             paint.strokeWidth = stroke
             paint.strokeCap = Paint.Cap.ROUND
-            paint.color = Color.parseColor("#33FFFFFF")
+            paint.color = bgColor
             canvas.drawArc(oval, 0f, 360f, false, paint)
             if (percent > 0) {
                 paint.color = ringColor
