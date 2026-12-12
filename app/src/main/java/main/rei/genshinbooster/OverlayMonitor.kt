@@ -80,12 +80,13 @@ class OverlayMonitor : Service() {
     @Volatile private var fpsMode = 0 // 0 = SurfaceFlinger, 1 = TimeStats
     @Volatile private var rediscovered = false
     @Volatile private var discoverFailCount = 0
+    @Volatile private var rediscoverFailCount = 0
 
     @Volatile private var prevLastTs = 0L
     @Volatile private var fpsNextDiscovery = 0L
     @Volatile private var lastFpsHint = ""
 
-    private var prevTsFrames = HashMap<String, Long>()
+    @Volatile private var prevTsFrames = HashMap<String, Long>()
     @Volatile private var prevTsTime = 0L
     @Volatile private var tsFailCount = 0
 
@@ -152,7 +153,6 @@ class OverlayMonitor : Service() {
 
             showOverlay()
 
-            // Pastikan Prefs.isBoosted() ada dan di-set/dihapus oleh BoostEngine
             if (pkgIntent == null && !Prefs.isBoosted(this)) {
                 recoverLeftovers()
             }
@@ -460,6 +460,9 @@ class OverlayMonitor : Service() {
             prevLastTs = 0L
             rediscovered = false
             discoverFailCount = 0
+            rediscoverFailCount = 0
+            prevTsFrames.clear()
+            prevTsTime = 0L
         }
 
         val currentMode = fpsMode
@@ -560,7 +563,6 @@ class OverlayMonitor : Service() {
                 discoverFailCount = 0
             }
 
-            // Pakai game terpilih (bukan hanya activeGamePkg) agar layer salah tetap terkoreksi
             if (targetPkg.isNotEmpty() && !pkgFound.isNullOrEmpty() && pkgFound != targetPkg) {
                 fpsLayer = null
             }
@@ -572,11 +574,33 @@ class OverlayMonitor : Service() {
                     zeroFpsCount = 0
                     rediscovered = false
                     discoverFailCount = 0
+                    rediscoverFailCount = 0
                     fps = smoothFps(fps, SystemClock.elapsedRealtime())
                     hint = if (fpsHeld) "tahan" else ""
                 } else if (fps == 0) {
+                    // PERBAIKAN #2: lewat smoothFps dan hitung rediscover
                     fps = smoothFps(0, SystemClock.elapsedRealtime())
-                    hint = if (fpsHeld) "diam" else "tak ada frame"
+                    zeroFpsCount++
+                    if (zeroFpsCount > 2) {
+                        rediscoverFailCount++
+                        if (rediscoverFailCount >= 2) {
+                            hint = "time stats..."
+                            fpsMode = 1
+                            fpsLayer = null
+                            prevTsFrames.clear()
+                            prevTsTime = 0L
+                            tsFailCount = 0
+                            zeroFpsCount = 0
+                            rediscoverFailCount = 0
+                        } else {
+                            hint = "cari ulang..."
+                            fpsLayer = null
+                            fpsNextDiscovery = 0L
+                            zeroFpsCount = 0
+                        }
+                    } else {
+                        hint = if (fpsHeld) "diam" else "tak ada frame"
+                    }
                 } else {
                     zeroFpsCount++
                     if (zeroFpsCount > 3) {
@@ -590,8 +614,8 @@ class OverlayMonitor : Service() {
                             hint = "time stats..."
                             fpsLayer = null
                             fpsMode = 1
-                            prevTsTime = 0L
                             prevTsFrames.clear()
+                            prevTsTime = 0L
                             tsFailCount = 0
                             zeroFpsCount = 0
                             rediscovered = false
@@ -605,8 +629,8 @@ class OverlayMonitor : Service() {
                 if (discoverFailCount > 3) {
                     fpsMode = 1
                     fpsLayer = null
-                    prevTsTime = 0L
                     prevTsFrames.clear()
+                    prevTsTime = 0L
                     tsFailCount = 0
                     discoverFailCount = 0
                     hint = "time stats..."
@@ -623,32 +647,24 @@ class OverlayMonitor : Service() {
                 fpsNextDiscovery = now + 5000L
                 fps = -1
                 hint = "ulang..."
-            } else {
-                fps = when {
-                    v >= 0 -> smoothFps(v, now)
-                    v == -1 -> smoothFps(-1, now)
-                    else -> -1
-                }
-                hint = when {
-                    fpsHeld -> "tahan"
-                    fps >= 0 -> ""
-                    v == 0 -> "diam"
-                    else -> "mengukur"
-                }
-
-                if (v < 0) {
-                    tsFailCount++
-                    if (tsFailCount > 3) {
-                        fpsMode = 0
-                        fpsLayer = null
-                        fpsNextDiscovery = now + 5000L
-                        tsFailCount = 0
-                        hint = "kembali..."
-                        fps = -1
-                    }
-                } else {
+            } else if (v <= 0) {
+                // PERBAIKAN #1: Mode 1 exit path jika stuck di 0
+                tsFailCount++
+                if (tsFailCount > 5) {
+                    fpsMode = 0
+                    fpsLayer = null
+                    fpsNextDiscovery = now + 5000L
                     tsFailCount = 0
+                    hint = "kembali..."
+                    fps = -1
+                } else {
+                    fps = smoothFps(v, now)
+                    hint = if (fpsHeld) "tahan" else "diam"
                 }
+            } else {
+                tsFailCount = 0
+                fps = smoothFps(v, now)
+                hint = if (fpsHeld) "tahan" else ""
             }
         }
 
@@ -671,6 +687,7 @@ class OverlayMonitor : Service() {
         return if (raw == 0 && lastGoodFps <= 0) -1 else raw
     }
 
+    // PERBAIKAN #3: Kembalikan logika maxOf per layer, bukan sum
     private fun parseTimeStats(lines: List<String>, targetPkg: String): Int {
         val now = SystemClock.elapsedRealtime()
         val cur = HashMap<String, Long>()
@@ -689,18 +706,21 @@ class OverlayMonitor : Service() {
         if (cur.isEmpty()) return -2
 
         val ignore = listOf(packageName, "systemui", "statusbar", "navigationbar", "wallpaper", "screendecor", "inputmethod")
-        var best = -1.0
+        var bestFps = -1.0
         if (prevTsTime > 0L && now > prevTsTime) {
             val dt = (now - prevTsTime) / 1000.0
             for ((name, frames) in cur) {
                 if (ignore.any { name.lowercase().contains(it) }) continue
                 val before = prevTsFrames[name] ?: continue
-                if (frames >= before) best = Math.max(best, (frames - before) / dt)
+                if (frames >= before) {
+                    val layerFps = (frames - before) / dt
+                    if (layerFps > bestFps) bestFps = layerFps
+                }
             }
         }
         prevTsFrames = cur
         prevTsTime = now
-        return if (best < 0.0) -1 else Math.round(best).toInt().coerceIn(0, 240)
+        return if (bestFps < 0.0) -1 else Math.round(bestFps).toInt().coerceIn(0, 240)
     }
 
     private fun parseFps(lat: List<String>): Int {
@@ -788,6 +808,16 @@ class OverlayMonitor : Service() {
         handle.visibility = if (open) View.GONE else View.VISIBLE
     }
 
+    // PERBAIKAN #4: closeSettings() agar tidak crash double click
+    private fun closeSettings() {
+        settingsView?.let {
+            try {
+                wm.removeView(it)
+            } catch (e: Exception) {}
+        }
+        settingsView = null
+    }
+
     private fun showSettingsOverlay() {
         if (settingsView != null) return
         val view = LayoutInflater.from(this).inflate(R.layout.dialog_settings, null)
@@ -811,13 +841,9 @@ class OverlayMonitor : Service() {
             softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
         }
 
-        fun closeSettings() {
-            if (settingsView == null) return
-            try { wm.removeView(view) } catch (_: Throwable) {}
-            settingsView = null
+        view.findViewById<Button>(R.id.btnCancel).setOnClickListener {
+            closeSettings()
         }
-
-        view.findViewById<Button>(R.id.btnCancel).setOnClickListener { closeSettings() }
 
         view.findViewById<Button>(R.id.btnSave).setOnClickListener {
             val rawOpacity = etOpacity.text.toString().replace(',', '.')
@@ -836,7 +862,7 @@ class OverlayMonitor : Service() {
             closeSettings()
         }
 
-        wm.addView(view, params)
+        wm.addView(settingsView, params)
     }
 
     private fun getPing(): String {
